@@ -1480,21 +1480,69 @@ function ReceiveModal({ po, onClose }) {
     </Modal>
   );
 }
+function PickItemsModal({ onAdd, onClose }) {
+  const { db, t, lang, pn, money } = useApp();
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState({});
+  const [chk, setChk] = useState({});
+  const [qtys, setQtys] = useState({});
+  const [defQ, setDefQ] = useState(10);
+  const [adding, setAdding] = useState(false);
+  const prods = smartFind(db.products, q, p => prodText(p));
+  const setMany = (vs, on) => setChk(c => { const n = { ...c }; vs.forEach(v => { if (on) n[v.id] = true; else delete n[v.id]; }); return n; });
+  const picked = Object.keys(chk).filter(id => chk[id]);
+  const submit = () => onAdd(picked.map(id => ({ vid: id, qty: Math.max(1, Math.floor(Number(qtys[id] !== undefined ? qtys[id] : defQ)) || 1) })));
+  return (
+    <Modal title={t('Choisir les articles à commander', 'اختيار المنتجات للطلب')} onClose={onClose} wide>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-48 flex-1"><Icon n="search" s={15} className="absolute start-3 top-2.5 text-zinc-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder={t('Rechercher (nom, SKU, couleur, taille)…', 'بحث (اسم، رمز، لون، مقاس)…')} className="ps-9" /></div>
+        <label className="flex items-center gap-1.5 text-xs text-zinc-500">{t('Qté par défaut', 'الكمية الافتراضية')}<input type="number" min="1" value={defQ} onChange={e => setDefQ(e.target.value)} className="tabular w-16 rounded-lg border border-zinc-200 px-2 py-1 text-center text-sm" /></label>
+        <Btn v="soft" onClick={() => setAdding(true)}><Icon n="plus" s={14} />{t('Nouveau produit', 'منتج جديد')}</Btn>
+      </div>
+      <div className="max-h-[52vh] space-y-1.5 overflow-auto">
+        {prods.map(p => { const all = p.variants.every(v => chk[v.id]); const some = p.variants.some(v => chk[v.id]); const cols = [...new Set(p.variants.map(v => v.color || ''))];
+          return (
+          <div key={p.id} className="rounded-xl border border-zinc-100">
+            <div className="flex items-center gap-2 px-3 py-2">
+              <input type="checkbox" checked={all} ref={el => { if (el) el.indeterminate = some && !all; }} onChange={e => setMany(p.variants, e.target.checked)} className="h-4 w-4" />
+              <Thumb p={p} cls="h-9 w-9 rounded-lg" txt="text-lg" />
+              <button type="button" onClick={() => setOpen({ ...open, [p.id]: !open[p.id] })} className="min-w-0 flex-1 text-start"><div className="truncate text-sm font-semibold">{pn(p)}</div><div className="text-[11px] text-zinc-500">{p.sku} · {p.variants.length} {t('variantes', 'متغيرات')} · {t('coût', 'تكلفة')} {money(p.cost)}</div></button>
+              {some && <Badge tone="blue">{p.variants.filter(v => chk[v.id]).length}</Badge>}
+              <button type="button" onClick={() => setOpen({ ...open, [p.id]: !open[p.id] })} className="text-zinc-500">{open[p.id] ? '▴' : '▾'}</button>
+            </div>
+            {open[p.id] && (
+              <div className="space-y-2 border-t border-zinc-100 bg-zinc-50/60 px-3 py-2">
+                {cols.map(c => { const vs = p.variants.filter(v => (v.color || '') === c); const cx = c ? parseColor(c) : null; return (
+                  <div key={c}>
+                    <label className="mb-1 flex cursor-pointer items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={vs.every(v => chk[v.id])} onChange={e => setMany(vs, e.target.checked)} className="h-3.5 w-3.5" />{cx && <span className="inline-block h-3.5 w-3.5 rounded-full border border-zinc-300" style={dotStyle(cx.hex)} />}{c ? ((lang === 'ar' && cx.ar) || cx.label) : t('Standard', 'قياسي')}<span className="font-normal text-zinc-400">· {t('tout cocher', 'تحديد الكل')}</span></label>
+                    <div className="flex flex-wrap gap-1.5">{vs.map(v => (
+                      <div key={v.id} className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs ${chk[v.id] ? 'border-zinc-900 bg-white' : 'border-zinc-200 bg-white'}`}>
+                        <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={!!chk[v.id]} onChange={e => setMany([v], e.target.checked)} className="h-3.5 w-3.5" /><span className="font-medium">{v.size || t('Unique', 'واحد')}</span><span className="text-zinc-400">({v.stock})</span></label>
+                        {chk[v.id] && <input type="number" min="1" value={qtys[v.id] !== undefined ? qtys[v.id] : defQ} onChange={e => setQtys({ ...qtys, [v.id]: e.target.value })} className="tabular w-14 rounded-md border border-zinc-200 px-1 py-0.5 text-center" />}
+                      </div>))}</div>
+                  </div>); })}
+              </div>)}
+          </div>); })}
+        {prods.length === 0 && <div className="p-6 text-center text-sm text-zinc-500">{t('Aucun produit trouvé : créez-le avec « Nouveau produit ».', 'لا توجد منتجات: أنشئه عبر «منتج جديد».')}</div>}
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-3"><div className="text-sm font-semibold">{picked.length} {t('article(s) sélectionné(s)', 'عنصر محدد')}{picked.length > 0 && <button type="button" onClick={() => setChk({})} className="ms-2 text-xs font-normal text-rose-600 underline">{t('Tout décocher', 'إلغاء الكل')}</button>}</div><div className="flex gap-2"><Btn v="ghost" onClick={onClose}>{t('Fermer', 'إغلاق')}</Btn><Btn disabled={!picked.length} onClick={submit}><Icon n="plus" s={14} />{t('Ajouter à la commande', 'إضافة إلى الطلب')}</Btn></div></div>
+      {adding && <AddProductModal onClose={() => setAdding(false)} />}
+    </Modal>
+  );
+}
 function Achats() {
   const { db, act, t, pn, money, toast, lang, role } = useApp();
   const ro = role !== 'admin';
   const [supId, setSupId] = useState(db.suppliers[0]?.id || '');
   const [expected, setExpected] = useState(addDays(5));
   const [lines, setLines] = useState([]);
-  const [pick, setPick] = useState((db.products[0]?.variants[0] || {}).id || '');
-  const [pq, setPq] = useState(10);
+  const [picker, setPicker] = useState(false);
   const [recv, setRecv] = useState(null);
   const supName = id => db.suppliers.find(s => s.id === id)?.name || '—';
   const lineTotal = l => l.qty * l.cost;
-  const addLine = () => {
-    const p = db.products.find(x => x.variants.some(v => v.id === pick));
-    if (!p) return;
-    setLines(l => [...l, { pid: p.id, vid: pick, qty: Math.max(1, Number(pq) || 1), cost: p.cost }]);
+  const addLines = list => {
+    setLines(ls => { const n = [...ls]; list.forEach(({ vid, qty }) => { const p = db.products.find(x => x.variants.some(v => v.id === vid)); if (!p) return; const i = n.findIndex(l => l.vid === vid); if (i >= 0) n[i] = { ...n[i], qty: n[i].qty + qty }; else n.push({ pid: p.id, vid, qty, cost: p.cost }); }); return n; });
+    setPicker(false); toast(t(`${list.length} ligne(s) ajoutée(s)`, `تمت إضافة ${list.length} سطر`));
   };
   const mailPO = (supplierId, ref, exp, ls) => {
     const sup = db.suppliers.find(x => x.id === supplierId);
@@ -1548,8 +1596,7 @@ function Achats() {
         <div className="grid gap-3 md:grid-cols-4">
           <Field label={t('Fournisseur', 'المورد')}><Select value={supId} onChange={e => setSupId(e.target.value)}>{db.suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
           <Field label={t('Livraison prévue', 'التسليم المتوقع')}><Input type="date" value={expected} onChange={e => setExpected(e.target.value)} /></Field>
-          <Field label={t('Produit / variante', 'المنتج / المتغير')}><Select value={pick} onChange={e => setPick(e.target.value)}>{db.products.flatMap(p => p.variants.map(v => <option key={v.id} value={v.id}>{p.name}{vLabel(v, 'fr') ? ' — ' + vLabel(v, 'fr') : ''} ({v.sku})</option>))}</Select></Field>
-          <div className="flex items-end gap-2"><Field label={t('Quantité', 'الكمية')}><Input type="number" min="1" value={pq} onChange={e => setPq(e.target.value)} /></Field><Btn v="soft" onClick={addLine} className="mb-px"><Icon n="plus" s={14} />{t('Ligne', 'سطر')}</Btn></div>
+          <div className="flex items-end md:col-span-2"><Btn v="soft" className="w-full" onClick={() => setPicker(true)}><Icon n="plus" s={14} />{t('Choisir des articles (cases à cocher)', 'اختيار المنتجات (خانات)')}</Btn></div>
         </div>
         {lines.length > 0 && (
           <div className="mt-4 divide-y divide-zinc-100 rounded-xl border border-zinc-100">
@@ -1599,6 +1646,7 @@ function Achats() {
           </table>
         </div>
       </Card>
+      {picker && <PickItemsModal onAdd={addLines} onClose={() => setPicker(false)} />}
       {recv && <ReceiveModal po={recv} onClose={() => setRecv(null)} />}
     </div>
   );
@@ -2438,7 +2486,7 @@ const ROLES = [
   { k: 'client', fr: 'Client', ar: 'الزبون', ic: 'user' },
 ];
 /* ───────────────────────── Inventaire ───────────────────────── */
-function Inventaire() {
+function InventaireCount() {
   const { db, act, t, pn, money, toast, lang } = useApp();
   const [q, setQ] = useState('');
   const [counts, setCounts] = useState({});
@@ -2532,9 +2580,73 @@ function Inventaire() {
 }
 
 /* ───────────────────────── Bons de réception ───────────────────────── */
+function InventaireJournal() {
+  const { db, t, money, lang, pn } = useApp();
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [mv, setMv] = useState(null);
+  const [openS, setOpenS] = useState({});
+  const sig = db.products.reduce((a, p) => a + p.stock, 0);
+  useEffect(() => { let off = false; (async () => { const r = await sb.from('stock_movements').select('id,variant_id,product_id,delta,note,created_at,created_by').ilike('note', 'Inventaire%').order('created_at', { ascending: false }).limit(5000); if (!off) setMv(r.error ? [] : r.data); })(); return () => { off = true; }; }, [sig]);
+  const staffName = Object.fromEntries((db.staff || []).map(u => [u.id, u.name]));
+  const byV = {}; db.products.forEach(p => p.variants.forEach(v => { byV[v.id] = { p, v }; }));
+  const sessions = (() => {
+    const m = new Map();
+    (mv || []).forEach(x => { const k = x.created_at + '|' + x.created_by; if (!m.has(k)) m.set(k, { key: k, at: x.created_at, by: staffName[x.created_by] || '—', lines: [] }); const e = byV[x.variant_id]; m.get(k).lines.push({ name: e ? e.p.name : '?', label: e ? vLabelOf(e.p, x.variant_id, 'fr') : '', sku: e ? e.v.sku : '', delta: x.delta, cost: e ? e.p.cost : 0 }); });
+    return [...m.values()].filter(x => (!from || locDay(x.at) >= from) && (!to || locDay(x.at) <= to)).map((x, i, arr) => ({ ...x, no: 'INV-' + String(arr.length - i).padStart(4, '0'), plus: x.lines.filter(l => l.delta > 0).reduce((a, l) => a + l.delta, 0), minus: x.lines.filter(l => l.delta < 0).reduce((a, l) => a + l.delta, 0), gap: x.lines.reduce((a, l) => a + l.delta * l.cost, 0) }));
+  })();
+  const print = x => {
+    const body = x.lines.map(l => `<tr><td>${escH(l.name)}${l.label ? ' (' + escH(l.label) + ')' : ''}</td><td>${escH(l.sku)}</td><td class="r">${l.delta > 0 ? '+' : ''}${l.delta}</td></tr>`).join('');
+    printHTML(`<!doctype html><html><head><meta charset="utf-8"><title>${x.no}</title><style>${A4_CSS}</style></head><body><div style="display:flex;align-items:center;gap:10px;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px"><img src="${LOGO_EMB}" style="height:48px"><b style="font-size:16px;letter-spacing:1px">DJEB'S OFFICIAL</b></div><h1>Inventaire ${x.no}</h1><p>${escH(fmtDT2(x.at))} · ${escH(x.by)}</p><table><thead><tr><th>Article</th><th>SKU</th><th class="r">Écart</th></tr></thead><tbody>${body}</tbody></table><p>+${x.plus} / ${x.minus} pièces · écart ${escH(money(x.gap))}</p></body></html>`);
+  };
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} /><div className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold">{sessions.length} {t('inventaire(s)', 'جرد')}</div></div>
+      {mv === null ? <Card className="p-10 text-center text-sm text-zinc-500">…</Card> : sessions.length === 0 ? <Card className="p-10 text-center text-sm text-zinc-500">{t('Aucun inventaire validé sur cette période', 'لا يوجد جرد معتمد في هذه الفترة')}</Card> : (
+        <div className="space-y-2">
+          {sessions.map(x => (
+            <Card key={x.key} className="p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div><div className="font-bold">{x.no}</div><div className="text-xs text-zinc-500">{fmtDT2(x.at)} · {t('Par', 'بواسطة')} {x.by}</div></div>
+                <div className="flex flex-wrap items-center gap-2 text-xs"><Badge tone="zinc">{x.lines.length} {t('corrections', 'تصحيح')}</Badge><Badge tone="green">+{x.plus}</Badge><Badge tone="red">{x.minus}</Badge><span className={`tabular font-bold ${x.gap < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{money(x.gap)}</span>
+                  <Btn v="ghost" className="!px-3 !py-1 text-xs" onClick={() => print(x)}><Icon n="receipt" s={13} />{t('Imprimer', 'طباعة')}</Btn>
+                  <Btn v="soft" className="!px-3 !py-1 text-xs" onClick={() => setOpenS({ ...openS, [x.key]: !openS[x.key] })}>{openS[x.key] ? '▴' : '▾'} {t('Détail', 'تفاصيل')}</Btn></div>
+              </div>
+              {openS[x.key] && <div className="mt-3 max-h-72 space-y-1 overflow-auto">{x.lines.map((l, i) => <div key={i} className="flex items-center justify-between rounded-xl bg-zinc-50 px-3 py-1.5 text-sm"><span className="min-w-0 truncate">{l.name}{l.label && <span className="ms-1 text-xs text-zinc-500">({l.label})</span>}</span><span className={`tabular font-bold ${l.delta > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{l.delta > 0 ? '+' : ''}{l.delta}</span></div>)}</div>}
+            </Card>))}
+        </div>)}
+    </div>
+  );
+}
+function Inventaire() {
+  const { t } = useApp();
+  const [v, setV] = useState('count');
+  return (
+    <div>
+      <div className="mb-3 flex gap-2">{[['count', t('Comptage', 'الجرد')], ['journal', t('Journal des inventaires', 'سجل الجرد')]].map(([k, l]) => <button key={k} onClick={() => setV(k)} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${v === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'}`}>{l}</button>)}</div>
+      <div className={v === 'count' ? '' : 'hidden'}><InventaireCount /></div>
+      {v === 'journal' && <InventaireJournal />}
+    </div>
+  );
+}
+const locDay = iso => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const fmtDT2 = iso => { const d = new Date(iso); return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
+function DateRange({ from, to, setFrom, setTo }) {
+  const { t } = useApp();
+  const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const chip = (lbl, f, tt) => <button type="button" onClick={() => { setFrom(f); setTo(tt); }} className={`rounded-full px-3 py-1.5 text-xs ${from === f && to === tt ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>{lbl}</button>;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <Input type="date" value={from} onChange={e => setFrom(e.target.value)} className="!w-auto" /><span className="text-zinc-400">→</span><Input type="date" value={to} onChange={e => setTo(e.target.value)} className="!w-auto" />
+      {chip(t('Aujourd’hui', 'اليوم'), today(), today())}{chip(t('7 jours', '7 أيام'), ago(6), today())}{chip(t('Ce mois', 'هذا الشهر'), today().slice(0, 8) + '01', today())}{chip(t('Tout', 'الكل'), '', '')}
+    </div>
+  );
+}
 function Receptions() {
   const { db, t, money, lang } = useApp();
-  const rows = db.receipts.map(r => {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const rows = db.receipts.filter(r => (!from || locDay(r.at) >= from) && (!to || locDay(r.at) <= to)).map(r => {
     const po = db.purchases.find(x => x.id === r.poId);
     const sup = po && db.suppliers.find(x => x.id === po.supplierId);
     const lines = r.lines.map(l => {
@@ -2553,6 +2665,7 @@ function Receptions() {
   return (
     <div>
       <PageTitle title={t('Bons de réception', 'سندات الاستلام')} sub={t('Un bon est créé à chaque réception de marchandise (onglet Achats → Réceptionner).', 'يُنشأ سند عند كل استلام للبضاعة (المشتريات ← استلام).')} />
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} /><div className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold">{rows.length} {t('bon(s)', 'سند')} · {rows.reduce((a, r) => a + r.qty, 0)} {t('pièces', 'قطعة')} · {money(rows.reduce((a, r) => a + r.value, 0))}</div></div>
       <div className="grid gap-3 lg:grid-cols-2">
         {rows.map(r => (
           <Card key={r.id} className="p-4">
