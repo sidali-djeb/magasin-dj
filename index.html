@@ -112,7 +112,7 @@ const PO_TO = Object.fromEntries(Object.entries(PO_FROM).map(([k, v]) => [v, k])
 const BGS = ['bg-slate-100', 'bg-rose-100', 'bg-amber-100', 'bg-emerald-100', 'bg-yellow-100', 'bg-blue-100', 'bg-indigo-100', 'bg-violet-100', 'bg-lime-100', 'bg-red-100'];
 const bgOf = k => BGS[[...String(k)].reduce((a, c) => a + c.charCodeAt(0), 0) % BGS.length];
 const cap = x => x ? x.charAt(0).toUpperCase() + x.slice(1) : 'Bronze';
-const EMPTY_DB = { products: [], suppliers: [], clients: [], sales: [], purchases: [], vouchers: [], receipts: [], expenses: [], expTypes: [], colors: [], staff: [], rules: DEFAULT_RULES };
+const EMPTY_DB = { products: [], suppliers: [], clients: [], sales: [], purchases: [], vouchers: [], receipts: [], expenses: [], expTypes: [], colors: [], staff: [], retQty: {}, rules: DEFAULT_RULES };
 
 const ERR = {
   INSUFFICIENT_STOCK: ['Stock insuffisant', 'مخزون غير كافٍ'], INSUFFICIENT_POINTS: ['Points insuffisants', 'نقاط غير كافية'],
@@ -126,6 +126,9 @@ const ERR = {
   ALREADY_RECEIVED: ['Commande déjà (partiellement) réceptionnée : suppression impossible', 'الطلب مستلم (جزئياً): لا يمكن حذفه'],
   INVALID_EMAIL: ['E-mail invalide', 'بريد إلكتروني غير صالح'], WEAK_PASSWORD: ['Mot de passe : 8 caractères minimum', 'كلمة المرور: 8 أحرف على الأقل'], EMAIL_EXISTS: ['Cet e-mail a déjà un compte', 'هذا البريد لديه حساب بالفعل'],
   NOTHING_TO_RESTOCK: ['Rien à réassortir', 'لا شيء لإعادة تخزينه'],
+  RETURN_QTY: ['Quantité reprise supérieure à ce qui a été vendu (ou déjà échangé)', 'الكمية المرجعة أكبر من المباعة (أو سبق استبدالها)'],
+  EXCHANGE_NEGATIVE: ['Pas de remboursement : les nouveaux articles doivent valoir au moins autant que ceux repris', 'لا يوجد استرجاع للمال: يجب أن تساوي القطع الجديدة قيمة المرجعة على الأقل'],
+  NO_RETURN: ['Choisissez au moins un article repris', 'اختر قطعة مرجعة واحدة على الأقل'],
 };
 const errText = (e, t) => {
   const m = String((e && (e.message || e.details)) || e);
@@ -156,6 +159,9 @@ async function loadAll(role) {
   ]);
   const expTypeRows = role === 'client' ? [] : await rows(sb.from('expense_types').select('id,name').order('created_at'));
   const exps = role === 'client' ? [] : await rows(sb.from('expenses').select('*').order('created_at', { ascending: false }).limit(2000));
+  const exRows = (role === 'admin' || role === 'vendeur') ? await rows(sb.from('exchange_items').select('*').limit(5000)) : [];
+  const retBySale = {}, retQty = {};
+  exRows.forEach(e => { (retBySale[e.sale_id] = retBySale[e.sale_id] || []).push({ name: e.name, ar: e.name_ar || e.name, qty: e.qty, credit: Number(e.unit_credit) }); retQty[e.sale_item_id] = (retQty[e.sale_item_id] || 0) + e.qty; });
   const rcMap = new Map();
   mvs.forEach(m => { const k = m.ref_id + '|' + m.created_at; if (!rcMap.has(k)) rcMap.set(k, { id: k, poId: m.ref_id, at: m.created_at, note: m.note || '', by: m.created_by, lines: [] }); rcMap.get(k).lines.push({ vid: m.variant_id, pid: m.product_id, qty: m.delta }); });
   const receipts = [...rcMap.values()].map((r, i) => ({ ...r, no: 'BR-' + String(i + 1).padStart(4, '0') })).reverse();
@@ -181,11 +187,13 @@ async function loadAll(role) {
     expTypes: expTypeRows.map(x => ({ id: x.id, name: x.name })),
     expenses: exps.map(e => ({ id: e.id, label: e.label, amount: Number(e.amount), at: e.created_at, by: e.by_name || '' })),
     staff: staff.filter(u => u.role === 'admin' || u.role === 'vendeur').map(u => ({ id: u.id, name: staffName[u.id], role: u.role })),
+    retQty,
     sales: sales.map(x => ({
+      exchangeOf: x.exchange_of || null, exchangeCredit: Number(x.exchange_credit || 0), returns: retBySale[x.id] || [], createdAt: x.created_at,
       id: x.id, ref: x.ref, date: x.created_at.slice(0, 10), channel: x.channel === 'web' ? 'Web' : 'POS', clientId: x.client_id,
       clientName: cname[x.client_id] || 'Client de passage',
       sellerId: x.channel === 'pos' ? x.seller_id : null, sellerName: x.channel === 'pos' ? (staffName[x.seller_id] || '') : '',
-      lines: (x.sale_items || []).map(i => ({ pid: i.product_id, vid: i.variant_id, name: i.name, ar: i.name_ar || i.name, qty: i.qty, price: Number(i.unit_price) })),
+      lines: (x.sale_items || []).map(i => ({ id: i.id, pid: i.product_id, vid: i.variant_id, name: i.name, ar: i.name_ar || i.name, qty: i.qty, price: Number(i.unit_price) })),
       subtotal: Number(x.subtotal), tierDisc: Number(x.tier_discount), voucherDisc: Number(x.voucher_discount), voucher: x.voucher_code,
       pointsUsed: x.points_used, pointsDisc: Number(x.points_discount), pointsEarned: x.points_earned, total: Number(x.total), tier: cap(x.tier), pay: x.payment_method || '',
     })),
@@ -766,11 +774,13 @@ function printTicket(sale, money, t, lang) {
     hr{border:0;border-top:1px dashed #000;margin:5px 0}.tot td{font-size:14px;font-weight:bold}</style></head><body>
     <div class="c"><img src="${LOGO_WORD}" style="height:46px"></div><h1>DJEB'S OFFICIAL</h1><div class="c">Vieux Kouba · Alger</div><div class="c">${escH(sale.date)}</div><div class="c">${escH(sale.ref)}</div>${sale.clientName ? `<div class="c">${escH(sale.clientName)}</div>` : ''}<hr>
     <table>${rows}</table><hr><table>
+    ${sale.exchangeCredit > 0 ? `<tr><td colspan="2"><b>${escH(t('Articles repris (échange)', 'قطع مرجعة (استبدال)'))}</b></td></tr>${(sale.returns || []).map(r => `<tr><td>${r.qty} x ${escH(ar ? r.ar : r.name)}</td><td class="r">-${escH(money(r.qty * r.credit))}</td></tr>`).join('')}` : ''}
     ${ln(t('Sous-total', 'المجموع الفرعي'), money(sale.subtotal))}
+    ${sale.exchangeCredit > 0 ? ln(t('Avoir échange', 'رصيد الاستبدال'), '-' + money(sale.exchangeCredit)) : ''}
     ${sale.tierDisc ? ln(t('Remise palier', 'خصم الفئة'), '-' + money(sale.tierDisc)) : ''}
     ${sale.voucherDisc ? ln(t('Bon', 'قسيمة') + ' ' + (sale.voucher || ''), '-' + money(sale.voucherDisc)) : ''}
     ${sale.pointsDisc ? ln(t('Points utilisés', 'نقاط مستعملة'), '-' + money(sale.pointsDisc)) : ''}
-    <tr class="tot"><td>${escH(t('TOTAL', 'الإجمالي'))}</td><td class="r">${escH(money(sale.total))}</td></tr>
+    <tr class="tot"><td>${escH(sale.exchangeCredit > 0 ? t('À PAYER', 'المبلغ المستحق') : t('TOTAL', 'الإجمالي'))}</td><td class="r">${escH(money(sale.total))}</td></tr>
     ${sale.pay ? ln(t('Paiement', 'الدفع'), sale.pay === 'tpe' ? 'TPE' : t('Espèces', 'نقداً')) : ''}
     ${sale.pointsEarned ? ln(t('Points gagnés', 'نقاط مكتسبة'), '+' + sale.pointsEarned) : ''}
     </table><hr><div class="c">${escH(t('Merci de votre visite', 'شكراً لزيارتكم'))}</div></body></html>`;
@@ -814,20 +824,22 @@ function printHTML(html) {
 const A4_CSS = '@page{size:A4;margin:12mm}body{font:12px/1.4 Arial,sans-serif;color:#000}h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:14px 0 4px}table{width:100%;border-collapse:collapse;margin-top:6px}th,td{border:1px solid #999;padding:4px 6px;text-align:left}th{background:#eee}.r{text-align:right}.muted{color:#555}';
 function ReceiptModal({ sale, onClose }) {
   const { t, money, lang, toast } = useApp();
-  const txt = [`${BRAND} — ${sale.ref}`, sale.date, sale.clientName, '', ...sale.lines.map(l => `${l.qty} x ${lang === 'ar' ? l.ar : l.name} = ${money(l.qty * l.price)}`), '', `${t('Sous-total', 'المجموع الفرعي')}: ${money(sale.subtotal)}`, sale.tierDisc ? `${t('Remise palier', 'خصم الفئة')}: -${money(sale.tierDisc)}` : '', sale.voucherDisc ? `${t('Bon', 'قسيمة')} ${sale.voucher}: -${money(sale.voucherDisc)}` : '', sale.pointsDisc ? `${t('Points utilisés', 'نقاط مستعملة')}: -${money(sale.pointsDisc)}` : '', `${t('TOTAL', 'الإجمالي')}: ${money(sale.total)}`, sale.pointsEarned ? `${t('Points gagnés', 'نقاط مكتسبة')}: +${sale.pointsEarned}` : ''].filter(x => x !== '').join('\n');
+  const txt = [`${BRAND} — ${sale.ref}`, sale.date, sale.clientName, '', ...sale.lines.map(l => `${l.qty} x ${lang === 'ar' ? l.ar : l.name} = ${money(l.qty * l.price)}`), '', `${t('Sous-total', 'المجموع الفرعي')}: ${money(sale.subtotal)}`, sale.tierDisc ? `${t('Remise palier', 'خصم الفئة')}: -${money(sale.tierDisc)}` : '', sale.voucherDisc ? `${t('Bon', 'قسيمة')} ${sale.voucher}: -${money(sale.voucherDisc)}` : '', sale.pointsDisc ? `${t('Points utilisés', 'نقاط مستعملة')}: -${money(sale.pointsDisc)}` : '', sale.exchangeCredit ? `${t('Avoir échange', 'رصيد الاستبدال')}: -${money(sale.exchangeCredit)}` : '', `${t('TOTAL', 'الإجمالي')}: ${money(sale.total)}`, sale.pointsEarned ? `${t('Points gagnés', 'نقاط مكتسبة')}: +${sale.pointsEarned}` : ''].filter(x => x !== '').join('\n');
   return (
-    <Modal title={`${t('Reçu', 'إيصال')} ${sale.ref}`} onClose={onClose}>
+    <Modal title={`${sale.exchangeOf ? t('Échange', 'استبدال') : t('Reçu', 'إيصال')} ${sale.ref}`} onClose={onClose}>
       <div className="mb-4 flex items-center justify-between text-sm text-zinc-500"><span>{sale.date}</span><Badge tone={sale.channel === 'Web' ? 'blue' : 'dark'}>{sale.channel === 'Web' ? t('Site web', 'الموقع') : t('Magasin', 'المتجر')}</Badge></div>
       <div className="mb-4 text-sm font-medium">{sale.clientName}</div>
       <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-100">
         {sale.lines.map((l, i) => <div key={i} className="flex justify-between px-3 py-2 text-sm"><span>{l.qty} × {lang === 'ar' ? l.ar : l.name}</span><span className="tabular">{money(l.qty * l.price)}</span></div>)}
       </div>
       <div className="mt-4 space-y-1.5 text-sm">
+        {sale.exchangeCredit > 0 && (sale.returns || []).length > 0 && <div className="mb-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"><div className="mb-1 font-semibold">{t('Articles repris (échange)', 'قطع مرجعة (استبدال)')}</div>{sale.returns.map((r, i) => <div key={i} className="flex justify-between"><span>{r.qty} × {lang === 'ar' ? r.ar : r.name}</span><span className="tabular">-{money(r.qty * r.credit)}</span></div>)}</div>}
         <div className="flex justify-between text-zinc-500"><span>{t('Sous-total', 'المجموع الفرعي')}</span><span className="tabular">{money(sale.subtotal)}</span></div>
+        {sale.exchangeCredit > 0 && <div className="flex justify-between text-amber-700"><span>{t('Avoir échange', 'رصيد الاستبدال')}</span><span className="tabular">-{money(sale.exchangeCredit)}</span></div>}
         {sale.tierDisc > 0 && <div className="flex justify-between text-emerald-700"><span>{t('Remise palier', 'خصم الفئة')}</span><span className="tabular">-{money(sale.tierDisc)}</span></div>}
         {sale.voucherDisc > 0 && <div className="flex justify-between text-emerald-700"><span>{t('Bon', 'قسيمة')} {sale.voucher}</span><span className="tabular">-{money(sale.voucherDisc)}</span></div>}
         {sale.pointsDisc > 0 && <div className="flex justify-between text-emerald-700"><span>{t('Points utilisés', 'نقاط مستعملة')}</span><span className="tabular">-{money(sale.pointsDisc)}</span></div>}
-        <div className="flex justify-between border-t border-zinc-200 pt-2 text-base font-bold"><span>Total</span><span className="tabular">{money(sale.total)}</span></div>
+        <div className="flex justify-between border-t border-zinc-200 pt-2 text-base font-bold"><span>{sale.exchangeCredit > 0 ? t('À payer', 'المستحق') : 'Total'}</span><span className="tabular">{money(sale.total)}</span></div>
         {sale.pointsEarned > 0 && <div className="flex justify-between text-xs text-violet-700"><span>{t('Points gagnés', 'نقاط مكتسبة')}</span><span className="tabular">+{sale.pointsEarned}</span></div>}
       </div>
       <div className="mt-5 flex flex-wrap gap-2">
@@ -865,10 +877,10 @@ function SalesTable({ rows, onOpen }) {
         </tr></thead>
         <tbody className="divide-y divide-zinc-100">
           {rows.map(s => {
-            const disc = s.tierDisc + s.voucherDisc + s.pointsDisc;
+            const disc = s.tierDisc + s.voucherDisc + s.pointsDisc + (s.exchangeCredit || 0);
             return (
               <tr key={s.id} onClick={() => onOpen && onOpen(s)} className="cursor-pointer transition hover:bg-zinc-50">
-                <td className="px-4 py-3 font-mono text-xs font-semibold">{s.ref}</td>
+                <td className="px-4 py-3 font-mono text-xs font-semibold">{s.ref}{s.exchangeOf && <Badge tone="amber"> {t('Échange', 'استبدال')}</Badge>}</td>
                 <td className="tabular px-4 py-3 text-zinc-600">{s.date}</td>
                 <td className="px-4 py-3"><Badge tone={s.channel === 'Web' ? 'blue' : 'dark'}>{s.channel === 'Web' ? t('Web', 'ويب') : t('Magasin', 'المتجر')}</Badge>{s.pay && <Badge tone={s.pay === 'tpe' ? 'violet' : 'green'}> {s.pay === 'tpe' ? 'TPE' : t('Espèces', 'نقداً')}</Badge>}</td>
                 <td className="px-4 py-3">{s.clientName}</td>
@@ -2016,9 +2028,49 @@ function useFullscreen() {
   const toggle = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) {} };
   return [on, toggle];
 }
+const EXCHANGE_DAYS = 7; // avertissement seulement : au-delà, la vente d'origine est signalée comme ancienne
+const unitCreditOf = sale => sale.exchangeOf ? 1 : (sale.subtotal > 0 ? Math.min(1, sale.total / sale.subtotal) : 1);
+function ExchangePanel({ saleId, setSaleId, ret, setRet }) {
+  const { db, t, money, lang } = useApp();
+  const [q, setQ] = useState('');
+  const sale = db.sales.find(x => x.id === saleId) || null;
+  const left = l => l.qty - ((db.retQty || {})[l.id] || 0);
+  const cands = db.sales.filter(x => x.lines.some(l => left(l) > 0));
+  const shown = (q.trim() ? smartFind(cands, q, x => [x.ref, x.clientName, x.date, ...x.lines.map(l => l.name)].join(' ')) : cands).slice(0, 8);
+  if (!sale) return (
+    <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
+      <div className="mb-2 text-xs font-semibold text-amber-900">{t('1. Retrouver la vente d’origine (ticket)', '1. ابحث عن عملية البيع الأصلية (التذكرة)')}</div>
+      <div className="relative"><Icon n="search" s={15} className="absolute start-3 top-2.5 text-zinc-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder={t('N° de ticket (V-…), client ou article', 'رقم التذكرة (V-…) أو الزبون أو القطعة')} className="ps-9 bg-white" /></div>
+      <div className="mt-2 max-h-52 space-y-1 overflow-auto">
+        {shown.map(x => <button key={x.id} type="button" onClick={() => { setSaleId(x.id); setRet({}); }} className="flex w-full items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-start text-xs ring-1 ring-zinc-200 hover:ring-zinc-400"><span className="min-w-0"><span className="font-mono font-semibold">{x.ref}</span> <span className="text-zinc-500">· {x.date} · {x.clientName}</span><span className="block truncate text-zinc-500">{x.lines.map(l => l.name).join(', ')}</span></span><span className="tabular shrink-0 font-semibold">{money(x.total)}</span></button>)}
+        {shown.length === 0 && <div className="py-3 text-center text-xs text-zinc-500">{t('Aucune vente trouvée', 'لا توجد عملية بيع')}</div>}
+      </div>
+    </div>);
+  const ratio = unitCreditOf(sale);
+  const age = Math.floor((Date.now() - new Date(sale.createdAt || sale.date).getTime()) / 86400000);
+  return (
+    <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2 text-xs"><span className="font-semibold text-amber-900">{t('Vente d’origine', 'البيع الأصلي')} : <span className="font-mono">{sale.ref}</span> · {sale.date}</span><button type="button" onClick={() => { setSaleId(''); setRet({}); }} className="text-zinc-500 underline">{t('changer', 'تغيير')}</button></div>
+      {age > EXCHANGE_DAYS && <div className="mb-2 rounded-lg bg-white px-2 py-1 text-[11px] text-rose-700">{t(`Attention : vente de ${age} jours (délai habituel ${EXCHANGE_DAYS} jours)`, `تنبيه: عملية بيع منذ ${age} يوماً (المدة المعتادة ${EXCHANGE_DAYS} أيام)`)}</div>}
+      <div className="mb-1 text-xs font-semibold text-amber-900">{t('2. Articles repris (rendus par le client)', '2. القطع المرجعة (من الزبون)')}</div>
+      <div className="space-y-1.5">
+        {sale.lines.map(l => { const mx = left(l); const n = ret[l.id] || 0; const uc = Math.round(l.price * ratio); return (
+          <div key={l.id} className={`flex items-center gap-2 rounded-xl bg-white p-2 ring-1 ring-zinc-200 ${mx <= 0 ? 'opacity-40' : ''}`}>
+            <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{lang === 'ar' ? l.ar : l.name}</div><div className="tabular text-[11px] text-zinc-500">{money(uc)} {t('l’unité', 'للقطعة')} · {mx > 0 ? t(`${mx} reprenable(s)`, `${mx} قابلة للإرجاع`) : t('déjà échangé', 'سبق استبداله')}</div></div>
+            <button type="button" disabled={mx <= 0} onClick={() => setRet({ ...ret, [l.id]: Math.max(0, n - 1) })} className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white"><Icon n="minus" s={12} /></button>
+            <span className="tabular w-6 text-center text-sm font-semibold">{n}</span>
+            <button type="button" disabled={mx <= 0} onClick={() => setRet({ ...ret, [l.id]: Math.min(mx, n + 1) })} className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white"><Icon n="plus" s={12} /></button>
+          </div>); })}
+      </div>
+      <div className="mt-2 text-[11px] text-amber-900">{t('3. Ajoutez ci-dessus (produits) les nouveaux articles que le client emporte.', '3. أضف من المنتجات القطع الجديدة التي سيأخذها الزبون.')}</div>
+    </div>);
+}
 function POS() {
-  const { db, t, pn, money, lang, quote, checkout, role, toast, userId } = useApp();
+  const { db, t, pn, money, lang, quote, checkout, doExchange, role, toast, userId } = useApp();
   const canPrice = role === 'admin';
+  const [exch, setExch] = useState(false);
+  const [exSaleId, setExSaleId] = useState('');
+  const [exRet, setExRet] = useState({});
   const [fs, toggleFs] = useFullscreen();
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('Toutes');
@@ -2060,6 +2112,16 @@ function POS() {
     const sale = await checkout({ channel: 'POS', cart, clientId: clientId || null, code, usePts: Number(usePts) || 0, pay });
     if (sale) { setPay('especes'); setCart([]); setCode(''); setUsePts(0); if (autoPrint && sale.lines) printTicket(sale, money, t, lang); }
   };
+  const exSale = db.sales.find(x => x.id === exSaleId) || null;
+  const exReturns = exSale ? exSale.lines.filter(l => (exRet[l.id] || 0) > 0).map(l => ({ sale_item_id: l.id, qty: exRet[l.id] })) : [];
+  const exRatio = exSale ? unitCreditOf(exSale) : 1;
+  const exCredit = exSale ? exSale.lines.reduce((a, l) => a + Math.round(l.price * exRatio) * (exRet[l.id] || 0), 0) : 0;
+  const exDiff = qt.subtotal - exCredit;
+  const exOk = exch && exReturns.length > 0 && cart.length > 0 && exDiff >= 0 && !qt.stockErr;
+  const finishEx = async () => {
+    const sale = await doExchange({ saleId: exSaleId, returns: exReturns, cart, pay });
+    if (sale) { setPay('especes'); setCart([]); setExRet({}); setExSaleId(''); setExch(false); if (autoPrint && sale.lines) printTicket(sale, money, t, lang); }
+  };
   return (
     <div className="grid gap-4 xl:grid-cols-5">
       {scanning && <ScanModal onCode={c => scanRef.current(c)} onClose={() => setScanning(false)} />}
@@ -2087,7 +2149,12 @@ function POS() {
         </div>
       </div>
       <Card className="h-fit p-5 xl:sticky xl:top-20 xl:col-span-2">
-        <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">{t('Panier', 'السلة')}</h2><span className="text-xs text-zinc-500">{cart.length} {t('article(s)', 'قطعة')}</span></div>
+        <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">{exch ? t('Échange', 'استبدال') : t('Panier', 'السلة')}</h2><span className="text-xs text-zinc-500">{cart.length} {t('article(s)', 'قطعة')}</span></div>
+        <div className="mb-3 grid grid-cols-2 gap-1 rounded-full bg-zinc-100 p-1 text-sm font-semibold">
+          <button type="button" onClick={() => { setExch(false); setClientId(''); }} className={`rounded-full py-1.5 transition ${!exch ? 'bg-white shadow-sm' : 'text-zinc-500'}`}>{t('Vente', 'بيع')}</button>
+          <button type="button" onClick={() => { setExch(true); setClientId(''); setCode(''); setUsePts(0); }} className={`rounded-full py-1.5 transition ${exch ? 'bg-amber-500 text-white shadow-sm' : 'text-zinc-500'}`}>{t('Échange', 'استبدال')}</button>
+        </div>
+        {exch && <ExchangePanel saleId={exSaleId} setSaleId={setExSaleId} ret={exRet} setRet={setExRet} />}
         <div className="max-h-64 space-y-2 overflow-auto pe-1">
           {cart.length === 0 && <div className="py-8 text-center text-sm text-zinc-400">{t('Touchez un produit pour l’ajouter', 'انقر على منتج لإضافته')}</div>}
           {cart.map(l => { const p = db.products.find(x => x.id === l.pid); const v = p && p.variants.find(x => x.id === l.vid); if (!v) return null; return (
@@ -2104,7 +2171,7 @@ function POS() {
               <button onClick={() => setQty(v.id, Math.min(v.stock, l.qty + 1))} className="grid h-7 w-7 place-items-center rounded-lg bg-white border border-zinc-200"><Icon n="plus" s={12} /></button>
             </div>); })}
         </div>
-        <div className="mt-4 space-y-3">
+        {!exch && <div className="mt-4 space-y-3">
           <div><span className="mb-1 block text-xs font-medium text-zinc-500">{t('Client (fidélité)', 'الزبون (الولاء)')}</span><div className="flex gap-2"><div className="min-w-0 flex-1"><ClientSearch value={clientId} onChange={id => { setClientId(id); setUsePts(0); }} /></div><Btn v="soft" onClick={() => setNewClient(true)} className="shrink-0"><Icon n="plus" s={14} />{t('Client', 'زبون')}</Btn></div></div>
           <div className="flex gap-2"><Input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder={t('Bon / code promo', 'قسيمة / رمز')} className="font-mono" /></div>
           {code && qt.vr && qt.vr.error && <div className="text-xs text-rose-600">{qt.vr.error}</div>}
@@ -2115,7 +2182,15 @@ function POS() {
               <div className="flex gap-2"><Input type="number" min="0" max={client.pts} value={usePts} onChange={e => setUsePts(e.target.value)} className="bg-white" /><Btn v="soft" onClick={() => setUsePts(client.pts)}>{t('Max', 'الأقصى')}</Btn></div>
             </div>
           )}
-        </div>
+        </div>}
+        {exch ? (
+          <div className="mt-4 space-y-1.5 border-t border-zinc-100 pt-4 text-sm">
+            <div className="flex justify-between text-zinc-500"><span>{t('Nouveaux articles', 'القطع الجديدة')}</span><span className="tabular">{money(qt.subtotal)}</span></div>
+            <div className="flex justify-between text-amber-700"><span>{t('Articles repris (avoir)', 'القطع المرجعة (رصيد)')}</span><span className="tabular">-{money(exCredit)}</span></div>
+            <div className="flex justify-between pt-1 text-lg font-bold"><span>{t('À payer', 'المستحق')}</span><span className="tabular">{money(Math.max(0, exDiff))}</span></div>
+            {exSale && exDiff < 0 && cart.length > 0 && <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{t(`Pas de remboursement : ajoutez au moins ${money(-exDiff)} d’articles pour compenser la valeur reprise.`, `لا يوجد استرجاع للمال: أضف قطعاً بقيمة ${money(-exDiff)} على الأقل لتعويض القطع المرجعة.`)}</div>}
+          </div>
+        ) : (
         <div className="mt-4 space-y-1.5 border-t border-zinc-100 pt-4 text-sm">
           <div className="flex justify-between text-zinc-500"><span>{t('Sous-total', 'المجموع الفرعي')}</span><span className="tabular">{money(qt.subtotal)}</span></div>
           {qt.tierDisc > 0 && <div className="flex justify-between text-emerald-700"><span>{t('Remise', 'خصم')} {qt.tier}</span><span className="tabular">-{money(qt.tierDisc)}</span></div>}
@@ -2123,13 +2198,15 @@ function POS() {
           {qt.pointsDisc > 0 && <div className="flex justify-between text-emerald-700"><span>{t('Points', 'نقاط')}</span><span className="tabular">-{money(qt.pointsDisc)}</span></div>}
           <div className="flex justify-between pt-1 text-lg font-bold"><span>Total</span><span className="tabular">{money(qt.total)}</span></div>
           {qt.pointsEarned > 0 && <div className="text-end text-xs text-violet-700">+{qt.pointsEarned} {t('points à créditer', 'نقاط للإضافة')}</div>}
-        </div>
+        </div>)}
         {qt.stockErr && <div className="mt-2 text-xs text-rose-600">{t('Stock insuffisant', 'مخزون غير كافٍ')} : {lang === 'ar' ? qt.stockErr.ar : qt.stockErr.name}</div>}
         <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-zinc-600"><input type="checkbox" checked={autoPrint} onChange={e => setAutoPrint(e.target.checked)} />{t('Imprimer le ticket après l’encaissement', 'طباعة التذكرة بعد الدفع')}</label>
         <div className="mt-3 grid grid-cols-2 gap-2">
           {[['especes', t('Espèces', 'نقداً'), 'wallet'], ['tpe', 'TPE', 'receipt']].map(([k, l, ic]) => <button key={k} type="button" onClick={() => setPay(k)} className={`flex items-center justify-center gap-2 rounded-2xl border-2 py-2.5 text-sm font-bold transition ${pay === k ? 'border-[var(--ink)] bg-[var(--ink)] text-white' : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'}`}><Icon n={ic} s={15} />{l}</button>)}
         </div>
-        <Btn v="accent" className="mt-3 w-full py-3" disabled={!cart.length} onClick={finish}><Icon n="check" s={16} />{t('Encaisser', 'تسجيل الدفع')} · {money(qt.total)}</Btn>
+        {exch
+          ? <Btn v="accent" className="mt-3 w-full py-3" disabled={!exOk} onClick={finishEx}><Icon n="check" s={16} />{t('Valider l’échange', 'تأكيد الاستبدال')} · {money(Math.max(0, exDiff))}</Btn>
+          : <Btn v="accent" className="mt-3 w-full py-3" disabled={!cart.length} onClick={finish}><Icon n="check" s={16} />{t('Encaisser', 'تسجيل الدفع')} · {money(qt.total)}</Btn>}
       </Card>
     </div>
   );
@@ -3044,6 +3121,22 @@ function Shell({ session, lang, setLang }) {
     } catch (e) { toast(errText(e, t), 'err'); return null; }
     finally { setBusy(false); }
   };
+  const doExchange = async ({ saleId, returns, cart, pay }) => {
+    const q = quoteSale(db, { cart, clientId: null, code: '', usePts: 0 }, t);
+    if (!returns.length) { toast(t('Choisissez au moins un article repris', 'اختر قطعة مرجعة واحدة على الأقل'), 'err'); return null; }
+    if (!q.lines.length) { toast(t('Ajoutez au moins un nouvel article', 'أضف قطعة جديدة واحدة على الأقل'), 'err'); return null; }
+    if (q.stockErr) { toast(t(`Stock insuffisant : ${q.stockErr.name}`, `مخزون غير كافٍ: ${q.stockErr.ar}`), 'err'); return null; }
+    setBusy(true);
+    try {
+      const row = await must(sb.rpc('create_exchange', { p_sale_id: saleId, p_returns: returns, p_items: q.lines.map(l => ({ variant_id: l.vid, qty: l.qty, unit_price: l.price })), p_payment: pay === 'tpe' ? 'tpe' : 'especes' }));
+      const d = await reload();
+      const sale = d.sales.find(x => x.id === row.id) || null;
+      toast(t(`Échange ${row.ref} enregistré`, `تم تسجيل الاستبدال ${row.ref}`));
+      if (sale) setReceipt(sale);
+      return sale || row;
+    } catch (e) { toast(errText(e, t), 'err'); return null; }
+    finally { setBusy(false); }
+  };
   const logout = async () => {
     try { await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
     try { Object.keys(localStorage).filter(k => k.startsWith('magasin-dj-auth')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
@@ -3059,7 +3152,7 @@ function Shell({ session, lang, setLang }) {
     </Card></div>
   );
 
-  const ctx = { db, act, reload, busy, toast, t, lang, pn, money, role, view, setView, supplierId, setSupplierId, clientId, setClientId, quote, checkout, rules: db.rules, setReceipt, userId: session.user.id, session, perms: profile ? profile.permissions : null };
+  const ctx = { db, act, reload, busy, toast, t, lang, pn, money, role, view, setView, supplierId, setSupplierId, clientId, setClientId, quote, checkout, doExchange, rules: db.rules, setReceipt, userId: session.user.id, session, perms: profile ? profile.permissions : null };
   const View = VIEWS[view] || Dashboard;
   const navKey = role === 'admin' ? ({ achat: 'stock', fourn: 'stock', pos: 'ventes' }[view] || view) : view;
 
