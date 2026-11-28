@@ -1095,7 +1095,8 @@ function ScanModal({ onCode, onClose }) {
   const vref = useRef(null); const fref = useRef(null);
   const [err, setErr] = useState(''); const [last, setLast] = useState(''); const [mode, setMode] = useState('');
   const H = useRef({ det: null, seen: { c: '', at: 0 } });
-  const hit = c => { const st = H.current.seen, n = Date.now(); if (c === st.c && n - st.at < 1800) return; st.c = c; st.at = n; setLast(c); try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} onCode(c); };
+  const [manual, setManual] = useState(''); const [log, setLog] = useState([]);
+  const hit = c => { const st = H.current.seen, n = Date.now(); if (c === st.c && n - st.at < 1800) return; st.c = c; st.at = n; let r = null; try { r = onCode(c); } catch (e) { r = { ok: false, msg: String(e && e.message || e) }; } if (r === true || r === undefined) r = { ok: true, msg: c }; if (r === false) r = { ok: false, msg: c }; setLast(r); setLog(l => r.ok ? (l.some(x => x.msg === r.msg) ? l.map(x => x.msg === r.msg ? { ...x, n: x.n + 1 } : x) : [...l, { msg: r.msg, n: 1 }]) : l); try { navigator.vibrate && navigator.vibrate(r.ok ? 60 : [40, 60, 40]); } catch (e) {} };
   const hitRef = useRef(hit); hitRef.current = hit;
   const lib = async () => { const L = await loadH5(); const F = window.Html5QrcodeSupportedFormats; return { L, F, fmts: F ? [F.CODE_128, F.EAN_13, F.EAN_8, F.UPC_A, F.CODE_39, F.QR_CODE] : undefined }; };
   useEffect(() => {
@@ -1151,7 +1152,9 @@ function ScanModal({ onCode, onClose }) {
       <div id="scan-file-tmp" className="hidden" />
       {err && <div className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{err}</div>}
       {!err && <div className="mt-3 text-center text-xs text-zinc-500">{t('Tenez le téléphone à 15–25 cm, code bien à plat et net. Chaque lecture ajoute 1 article.', 'أمسك الهاتف على بعد 15–25 سم والرمز مسطحاً وواضحاً. كل قراءة تضيف قطعة.')}</div>}
-      {last && <div className="mt-2 text-center font-mono text-sm font-semibold">✓ {last}</div>}
+      {last && <div className={`mt-3 flex items-center gap-3 rounded-2xl p-3 ${last.ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-800'}`}>{last.img ? <img src={last.img} alt="" className="h-12 w-12 rounded-lg object-cover" /> : <span className="grid h-12 w-12 place-items-center rounded-lg bg-white text-xl">{last.ok ? '✓' : '✕'}</span>}<div className="min-w-0 flex-1"><div className="text-xs font-semibold uppercase">{last.ok ? t('Ajouté au panier', 'أُضيف إلى السلة') : t('Non ajouté', 'لم يُضف')}</div><div className="truncate text-sm font-semibold">{last.msg}</div></div>{last.ok && last.price ? <div className="tabular text-sm font-bold">{last.price} DA</div> : null}</div>}
+      {log.length > 0 && <div className="mt-2 max-h-28 space-y-1 overflow-auto rounded-xl bg-zinc-50 p-2 text-xs">{log.map(x => <div key={x.msg} className="flex justify-between gap-2"><span className="truncate">{x.msg}</span><b className="tabular">× {x.n}</b></div>)}</div>}
+      <form onSubmit={e => { e.preventDefault(); const c = manual.trim(); if (c) { H.current.seen = { c: '', at: 0 }; hitRef.current(c); setManual(''); } }} className="mt-3 flex gap-2"><Input value={manual} onChange={e => setManual(e.target.value)} placeholder={t('Ou tapez le code (SKU) ici', 'أو اكتب الرمز (SKU) هنا')} className="font-mono" dir="ltr" /><Btn type="submit" v="soft" disabled={!manual.trim()}>{t('Ajouter', 'إضافة')}</Btn></form>
       <div className="mt-4 flex flex-wrap justify-between gap-2">
         <label className="cursor-pointer rounded-xl bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-200"><Icon n="camera" s={14} className="me-1.5 inline" />{t('Lire depuis une photo', 'القراءة من صورة')}<input ref={fref} type="file" accept="image/*" capture="environment" className="hidden" onChange={fromPhoto} /></label>
         <Btn onClick={onClose}>{t('Terminer', 'إنهاء')}</Btn>
@@ -2165,9 +2168,15 @@ function POS() {
   const [scanning, setScanning] = useState(false);
   const [scanTxt, setScanTxt] = useState('');
   const scanCode = raw => {
-    const c = String(raw || '').trim().toLowerCase(); if (!c) return false;
-    for (const p of db.products) { const v = p.variants.find(x => (x.sku || '').toLowerCase() === c); if (v) { if (v.stock <= 0) { toast(`${pn(p)} · ${t('en rupture', 'نفد المخزون')}`, 'err'); return true; } addV(p, v); toast(`+1 ${pn(p)}${vLabel(v, lang) ? ' · ' + vLabel(v, lang) : ''}`); return true; } }
-    toast(`${t('Code inconnu', 'رمز غير معروف')} : ${raw}`, 'err'); return false;
+    const clean = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const c = String(raw || '').trim().toLowerCase(); const cn = clean(raw); if (!cn) return { ok: false, msg: t('Code vide', 'رمز فارغ') };
+    const all = db.products.flatMap(p => p.variants.map(v => ({ p, v })));
+    let hit = all.find(x => (x.v.sku || '').toLowerCase() === c) || all.find(x => clean(x.v.sku) === cn);
+    if (!hit && cn.length >= 6) { const m = all.filter(x => clean(x.v.sku).includes(cn) || (clean(x.v.sku).length >= 6 && cn.includes(clean(x.v.sku)))); if (m.length === 1) hit = m[0]; }
+    if (!hit) { toast(`${t('Code inconnu', 'رمز غير معروف')} : ${raw}`, 'err'); return { ok: false, msg: `${t('Code inconnu', 'رمز غير معروف')} : ${raw}` }; }
+    const { p, v } = hit; const lab = `${pn(p)}${vLabel(v, lang) ? ' · ' + vLabel(v, lang) : ''}`;
+    if (v.stock <= 0) { toast(`${lab} · ${t('en rupture', 'نفد المخزون')}`, 'err'); return { ok: false, msg: `${lab} · ${t('en rupture de stock', 'نفد المخزون')}`, img: p.img }; }
+    addV(p, v); toast(`+1 ${lab}`); return { ok: true, msg: lab, img: p.img, price: v.price };
   };
   const scanRef = useRef(scanCode); scanRef.current = scanCode;
   const me = role === 'vendeur' ? sellerStats(db.sales, userId) : null;
@@ -2201,7 +2210,7 @@ function POS() {
       <div className="xl:col-span-3">
         <PageTitle title={t('Vente · Caisse', 'البيع · الصندوق')} sub={t('Encaissement rapide, stock déduit automatiquement', 'تسجيل سريع، والمخزون يُخصم تلقائياً')} right={<Btn v="ghost" onClick={toggleFs}><Icon n="globe" s={15} />{fs ? t('Quitter le plein écran', 'إنهاء ملء الشاشة') : t('Plein écran', 'ملء الشاشة')}</Btn>} />
         {me && <div className="mb-3 flex items-center justify-between rounded-2xl bg-violet-50 px-4 py-2.5 text-sm"><span className="font-semibold text-violet-900">★ {fmtNum(me.pts)} {t('points', 'نقطة')}</span><span className="tabular text-xs text-violet-700">{t('Ce mois', 'هذا الشهر')} : {fmtNum(me.monthPts)} pts · {money(me.monthTotal)}</span></div>}
-        <form onSubmit={e => { e.preventDefault(); if (scanCode(scanTxt)) setScanTxt(''); }} className="mb-3 flex gap-2">
+        <form onSubmit={e => { e.preventDefault(); if (scanCode(scanTxt).ok) setScanTxt(''); }} className="mb-3 flex gap-2">
           <div className="relative flex-1"><Icon n="barcode" s={15} className="absolute start-3 top-2.5 text-zinc-400" /><Input value={scanTxt} onChange={e => setScanTxt(e.target.value)} placeholder={t('Code-barres (douchette) + Entrée', 'الباركود (قارئ) + Enter')} className="ps-9 font-mono" dir="ltr" /></div>
           <Btn type="button" v="accent" onClick={() => setScanning(true)}><Icon n="camera" s={15} />{t('Scanner', 'مسح')}</Btn>
         </form>
