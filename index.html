@@ -112,7 +112,7 @@ const PO_TO = Object.fromEntries(Object.entries(PO_FROM).map(([k, v]) => [v, k])
 const BGS = ['bg-slate-100', 'bg-rose-100', 'bg-amber-100', 'bg-emerald-100', 'bg-yellow-100', 'bg-blue-100', 'bg-indigo-100', 'bg-violet-100', 'bg-lime-100', 'bg-red-100'];
 const bgOf = k => BGS[[...String(k)].reduce((a, c) => a + c.charCodeAt(0), 0) % BGS.length];
 const cap = x => x ? x.charAt(0).toUpperCase() + x.slice(1) : 'Bronze';
-const EMPTY_DB = { products: [], suppliers: [], clients: [], sales: [], purchases: [], vouchers: [], receipts: [], expenses: [], colors: [], staff: [], rules: DEFAULT_RULES };
+const EMPTY_DB = { products: [], suppliers: [], clients: [], sales: [], purchases: [], vouchers: [], receipts: [], expenses: [], expTypes: [], colors: [], staff: [], rules: DEFAULT_RULES };
 
 const ERR = {
   INSUFFICIENT_STOCK: ['Stock insuffisant', 'مخزون غير كافٍ'], INSUFFICIENT_POINTS: ['Points insuffisants', 'نقاط غير كافية'],
@@ -154,6 +154,7 @@ async function loadAll(role) {
     role === 'admin' ? (async () => { const r = await sb.rpc('admin_list_users'); return r.data || []; })() : Promise.resolve([]),
     (role === 'admin' || role === 'vendeur') ? (async () => { return (await sb.from('stock_movements').select('variant_id,product_id,delta,ref_id,created_at,note,created_by').eq('reason', 'purchase_receipt').order('created_at', { ascending: true }).limit(2000)).data || []; })() : Promise.resolve([]),
   ]);
+  const expTypeRows = role === 'client' ? [] : await rows(sb.from('expense_types').select('id,name').order('created_at'));
   const exps = role === 'client' ? [] : await rows(sb.from('expenses').select('*').order('created_at', { ascending: false }).limit(2000));
   const rcMap = new Map();
   mvs.forEach(m => { const k = m.ref_id + '|' + m.created_at; if (!rcMap.has(k)) rcMap.set(k, { id: k, poId: m.ref_id, at: m.created_at, note: m.note || '', by: m.created_by, lines: [] }); rcMap.get(k).lines.push({ vid: m.variant_id, pid: m.product_id, qty: m.delta }); });
@@ -177,6 +178,7 @@ async function loadAll(role) {
     clients,
     receipts,
     colors: colorRows.map(c => ({ id: c.id, name: c.name, hex: c.hex.toLowerCase() })),
+    expTypes: expTypeRows.map(x => ({ id: x.id, name: x.name })),
     expenses: exps.map(e => ({ id: e.id, label: e.label, amount: Number(e.amount), at: e.created_at, by: e.by_name || '' })),
     staff: staff.filter(u => u.role === 'admin' || u.role === 'vendeur').map(u => ({ id: u.id, name: staffName[u.id], role: u.role })),
     sales: sales.map(x => ({
@@ -2379,6 +2381,29 @@ function Fournisseur({ mode }) {
 }
 
 /* ───────────────────────── Utilisateurs & rôles (admin) ───────────────────────── */
+const PERMS = [
+  { k: 'pos', fr: 'Comptoir (vente)', ar: 'الصندوق (البيع)' },
+  { k: 'charges', fr: 'Charges (dépenses)', ar: 'المصاريف' },
+  { k: 'stock', fr: 'Stock : consulter les produits', ar: 'المخزون: عرض المنتجات' },
+  { k: 'achats', fr: 'Achats, réceptions, fournisseurs (lecture)', ar: 'المشتريات والاستلام والموردون (عرض)' },
+  { k: 'points', fr: 'Mes points', ar: 'نقاطي' },
+];
+const can = (role, perms, k) => role === 'admin' || (!perms || perms[k] !== false);
+const navFor = (role, perms) => (NAV[role] || []).filter(n => role !== 'vendeur' || (n.k === 'pos' ? (can(role, perms, 'pos') || can(role, perms, 'charges')) : n.k === 'stockv' ? (can(role, perms, 'stock') || can(role, perms, 'achats')) : n.k === 'pts' ? can(role, perms, 'points') : true));
+function PermsModal({ u, onClose, onSaved }) {
+  const { act, t, lang } = useApp();
+  const [perm, setPerm] = useState(() => Object.fromEntries(PERMS.map(x => [x.k, !u.permissions || u.permissions[x.k] !== false])));
+  const save = async () => { const ok = await act(() => must(sb.rpc('admin_set_permissions', { p_user: u.id, p_perms: perm })), t('Accès mis à jour', 'تم تحديث الصلاحيات')); if (ok) { onSaved(); onClose(); } };
+  return (
+    <Modal title={`${t('Accès', 'الصلاحيات')} · ${u.full_name || u.email}`} onClose={onClose}>
+      <p className="mb-3 text-sm text-zinc-500">{t('Cochez les parties de l’application que cette personne peut ouvrir. Seul l’admin peut modifier ces accès.', 'حدد أجزاء التطبيق التي يمكن لهذا الشخص فتحها. المدير وحده يمكنه تعديل الصلاحيات.')}</p>
+      <div className="space-y-2">{PERMS.map(x => (
+        <label key={x.k} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-sm ${perm[x.k] ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200'}`}><input type="checkbox" checked={!!perm[x.k]} onChange={e => setPerm({ ...perm, [x.k]: e.target.checked })} className="h-4 w-4" /><span className="font-medium">{lang === 'ar' ? x.ar : x.fr}</span></label>))}
+      </div>
+      <div className="mt-4 flex justify-end gap-2"><Btn v="ghost" onClick={onClose}>{t('Annuler', 'إلغاء')}</Btn><Btn onClick={save}><Icon n="check" s={14} />{t('Enregistrer', 'حفظ')}</Btn></div>
+    </Modal>
+  );
+}
 function Utilisateurs() {
   const { db, act, t, lang, toast } = useApp();
   const [users, setUsers] = useState(null);
@@ -2394,6 +2419,7 @@ function Utilisateurs() {
   const sel = 'rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-sm';
   const [nu, setNu] = useState({ name: '', email: '', password: '', role: 'vendeur', supplier: '' });
   const [showNew, setShowNew] = useState(false);
+  const [permU, setPermU] = useState(null);
   const createUser = async () => {
     if (!nu.email.trim() || !nu.password) { toast(t('E-mail et mot de passe requis', 'البريد وكلمة المرور مطلوبان'), 'err'); return; }
     const ok = await act(() => must(sb.rpc('admin_create_user', { p_email: nu.email.trim(), p_password: nu.password, p_name: nu.name.trim() || null, p_role: nu.role, p_supplier: nu.role === 'fournisseur' ? (nu.supplier || null) : null })), t('Compte créé : il peut se connecter', 'تم إنشاء الحساب: يمكنه الدخول'));
@@ -2424,12 +2450,13 @@ function Utilisateurs() {
           <li>{t('Elle apparaît ci-dessous : choisissez son rôle (et le fournisseur à rattacher).', 'سيظهر أدناه: اختر دوره (والمورد المراد ربطه).')}</li>
         </ol>
       </Card>
+      {permU && <PermsModal u={permU} onClose={() => setPermU(null)} onSaved={load} />}
       {err && <Card className="p-4 text-sm text-rose-700">{err}</Card>}
       {!users && !err && <Card className="p-6 text-center text-sm text-zinc-500">{t('Chargement…', 'جارٍ التحميل…')}</Card>}
       {users && (
         <Card className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead><tr className="border-b border-zinc-100 text-start text-xs text-zinc-500"><th className="px-4 py-3 text-start font-medium">{t('Nom', 'الاسم')}</th><th className="px-4 py-3 text-start font-medium">E-mail</th><th className="px-4 py-3 text-start font-medium">{t('Rôle', 'الدور')}</th><th className="px-4 py-3 text-start font-medium">{t('Fournisseur rattaché', 'المورد المرتبط')}</th></tr></thead>
+            <thead><tr className="border-b border-zinc-100 text-start text-xs text-zinc-500"><th className="px-4 py-3 text-start font-medium">{t('Nom', 'الاسم')}</th><th className="px-4 py-3 text-start font-medium">E-mail</th><th className="px-4 py-3 text-start font-medium">{t('Rôle', 'الدور')}</th><th className="px-4 py-3 text-start font-medium">{t('Accès', 'الصلاحيات')}</th><th className="px-4 py-3 text-start font-medium">{t('Fournisseur rattaché', 'المورد المرتبط')}</th></tr></thead>
             <tbody>
               {users.map(u => (
                 <tr key={u.id} className="border-b border-zinc-50 last:border-0">
@@ -2440,6 +2467,7 @@ function Utilisateurs() {
                       {Object.keys(RL).map(k => <option key={k} value={k}>{RL[k][lang === 'ar' ? 1 : 0]}</option>)}
                     </select>
                   </td>
+                  <td className="px-4 py-3">{u.role === 'vendeur' ? <Btn v="soft" className="!px-3 !py-1 text-xs" onClick={() => setPermU(u)}><Icon n="user" s={13} />{t('Accès', 'الصلاحيات')} · {PERMS.filter(x => !u.permissions || u.permissions[x.k] !== false).length}/{PERMS.length}</Btn> : <span className="text-zinc-400">{u.role === 'admin' ? t('Tout', 'الكل') : '—'}</span>}</td>
                   <td className="px-4 py-3">
                     {u.role === 'fournisseur'
                       ? <select value={u.supplier_id || ''} onChange={e => setRole(u, 'fournisseur', e.target.value)} className={sel}><option value="">{t('— choisir —', '— اختر —')}</option>{db.suppliers.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
@@ -2799,7 +2827,17 @@ function ThemePicker() {
     </div>
   );
 }
-function PosEntry() { const { role } = useApp(); return role === 'admin' ? <Hub tabs={VENTES_TABS} initial="comptoir" /> : <Hub tabs={COMPTOIR_TABS} initial="comptoir" />; }
+function PosEntry() {
+  const { role, perms } = useApp();
+  if (role === 'admin') return <Hub tabs={VENTES_TABS} initial="comptoir" />;
+  const tabs = COMPTOIR_TABS.filter(x => can(role, perms, x.k === 'comptoir' ? 'pos' : 'charges'));
+  return tabs.length ? <Hub tabs={tabs} initial={tabs[0].k} /> : null;
+}
+function StockEntry() {
+  const { role, perms } = useApp();
+  const tabs = STOCKV_TABS.filter(x => can(role, perms, x.k === 'produits' ? 'stock' : 'achats'));
+  return tabs.length ? <Hub tabs={tabs} initial={tabs[0].k} /> : null;
+}
 function Hub({ tabs, initial }) {
   const { t, lang } = useApp();
   const [tab, setTab] = useState(initial);
@@ -2854,32 +2892,57 @@ const STOCKV_TABS = [
   { k: 'fourn', fr: 'Fournisseurs', ar: 'الموردون', ic: 'users', C: Fournisseurs },
 ];
 function Charges() {
-  const { db, act, t, money, role, session } = useApp();
-  const [label, setLabel] = useState('');
-  const [amount, setAmount] = useState('');
+  const { db, act, t, money, role, session, toast } = useApp();
+  const [chk, setChk] = useState({});
+  const [amts, setAmts] = useState({});
+  const [notes, setNotes] = useState({});
+  const [newType, setNewType] = useState('');
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(today());
   const fmtDT = iso => { const d = new Date(iso); return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
   const day = iso => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   const rows = db.expenses.filter(e => (!from || day(e.at) >= from) && (!to || day(e.at) <= to));
   const total = rows.reduce((a, e) => a + e.amount, 0);
-  const valid = label.trim() && Number(amount) > 0;
+  const picked = db.expTypes.filter(x => chk[x.id]);
+  const valid = picked.length > 0 && picked.every(x => Number(amts[x.id]) > 0);
+  const who = () => (session && session.user && (session.user.user_metadata && session.user.user_metadata.full_name || (session.user.email || '').split('@')[0])) || '';
   const add = async () => {
-    const who = (session && session.user && (session.user.user_metadata && session.user.user_metadata.full_name || (session.user.email || '').split('@')[0])) || '';
-    const ok = await act(async () => { await must(sb.from('expenses').insert({ label: label.trim(), amount: Number(amount), by_name: who })); }, t('Charge enregistrée', 'تم تسجيل المصروف'));
-    if (ok) { setLabel(''); setAmount(''); }
+    const batch = picked.map(x => ({ label: x.name + (notes[x.id] && notes[x.id].trim() ? ' — ' + notes[x.id].trim() : ''), amount: Number(amts[x.id]), by_name: who() }));
+    const ok = await act(async () => { await must(sb.from('expenses').insert(batch)); }, t(`${batch.length} charge(s) enregistrée(s)`, `تم تسجيل ${batch.length} مصروف`));
+    if (ok) { setChk({}); setAmts({}); setNotes({}); }
   };
+  const addType = async () => {
+    const n = newType.trim(); if (!n) return;
+    if (db.expTypes.some(x => x.name.toLowerCase() === n.toLowerCase())) { toast(t('Ce type existe déjà', 'هذا النوع موجود بالفعل'), 'err'); return; }
+    const ok = await act(() => must(sb.from('expense_types').insert({ name: n })), t('Type de charge ajouté', 'تمت إضافة نوع المصروف'));
+    if (ok) setNewType('');
+  };
+  const delType = x => confirm(t(`Supprimer le type « ${x.name} » de la liste ? (les charges déjà saisies sont conservées)`, `حذف النوع «${x.name}» من القائمة؟ (المصاريف المسجلة تبقى)`)) && act(() => must(sb.from('expense_types').delete().eq('id', x.id)), t('Type supprimé', 'تم حذف النوع'));
   const del = e => confirm(t('Supprimer cette charge ?', 'حذف هذا المصروف؟')) && act(async () => { await must(sb.from('expenses').delete().eq('id', e.id)); }, t('Charge supprimée', 'تم حذف المصروف'));
   const print = () => printHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Charges</title><style>${A4_CSS}</style></head><body><div style="display:flex;align-items:center;gap:10px;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px"><img src="${LOGO_EMB}" style="height:48px"><b style="font-size:16px;letter-spacing:1px">DJEB'S OFFICIAL</b></div><h1>Charges ${escH(from)} → ${escH(to)}</h1><table><thead><tr><th>Date & heure</th><th>Achat / charge</th><th>Par</th><th style="text-align:right">Montant</th></tr></thead><tbody>${rows.map(e => `<tr><td>${escH(fmtDT(e.at))}</td><td>${escH(e.label)}</td><td>${escH(e.by)}</td><td style="text-align:right">${escH(money(e.amount))}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="3" style="text-align:right">Total</th><th style="text-align:right">${escH(money(total))}</th></tr></tfoot></table></body></html>`);
   return (
     <div>
       <PageTitle title={t('Charges', 'المصاريف')} sub={t('Ce que le magasin a acheté, en dinars', 'ما اشتراه المحل بالدينار')} right={<Btn v="ghost" onClick={print}><Icon n="receipt" s={14} />{t('Imprimer', 'طباعة')}</Btn>} />
       <Card className="mb-4 p-5">
-        <form onSubmit={e => { e.preventDefault(); if (valid) add(); }} className="grid gap-3 sm:grid-cols-[1fr_180px_auto] sm:items-end">
-          <Field label={t('Qu’avez-vous acheté ?', 'ماذا اشتريت؟')}><Input value={label} onChange={e => setLabel(e.target.value)} placeholder={t('Ex. sacs d’emballage, café, nettoyage…', 'مثال: أكياس، قهوة، تنظيف…')} /></Field>
-          <Field label={t('Montant (DA)', 'المبلغ (دج)')}><Input type="number" inputMode="decimal" min="0" value={amount} onChange={e => setAmount(e.target.value)} className="tabular" dir="ltr" /></Field>
-          <Btn type="submit" disabled={!valid}><Icon n="plus" s={15} />{t('Ajouter', 'إضافة')}</Btn>
-        </form>
+        <div className="mb-2 text-sm font-semibold">{t('Cochez ce que vous avez acheté', 'حدد ما اشتريته')}</div>
+        <div className="flex flex-wrap gap-2">
+          {db.expTypes.map(x => (
+            <span key={x.id} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${chk[x.id] ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'}`}>
+              <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={!!chk[x.id]} onChange={e => setChk({ ...chk, [x.id]: e.target.checked })} className="h-4 w-4" />{x.name}</label>
+              {role === 'admin' && <button type="button" onClick={() => delType(x)} className="opacity-50 hover:opacity-100" title={t('Supprimer ce type', 'حذف هذا النوع')}>×</button>}
+            </span>))}
+        </div>
+        <form onSubmit={e => { e.preventDefault(); addType(); }} className="mt-3 flex gap-2"><Input value={newType} onChange={e => setNewType(e.target.value)} placeholder={t('Nouveau type de charge (ex. Fournitures)', 'نوع مصروف جديد (مثال: لوازم)')} className="max-w-xs" /><Btn type="submit" v="soft" disabled={!newType.trim()}><Icon n="plus" s={14} />{t('Ajouter ce type', 'إضافة النوع')}</Btn></form>
+        {picked.length > 0 && (
+          <div className="mt-4 space-y-2 border-t border-zinc-100 pt-4">
+            {picked.map(x => (
+              <div key={x.id} className="grid items-center gap-2 sm:grid-cols-[160px_1fr_160px]">
+                <div className="text-sm font-semibold">{x.name}</div>
+                <Input value={notes[x.id] || ''} onChange={e => setNotes({ ...notes, [x.id]: e.target.value })} placeholder={t('Détail (facultatif)', 'تفاصيل (اختياري)')} />
+                <Input type="number" inputMode="decimal" min="0" value={amts[x.id] || ''} onChange={e => setAmts({ ...amts, [x.id]: e.target.value })} placeholder={t('Montant (DA)', 'المبلغ (دج)')} className="tabular" dir="ltr" />
+              </div>))}
+            <div className="flex items-center justify-between pt-1"><div className="tabular text-sm font-semibold">{t('Total', 'المجموع')} : {money(picked.reduce((a, x) => a + (Number(amts[x.id]) || 0), 0))}</div><Btn disabled={!valid} onClick={add}><Icon n="check" s={15} />{t('Enregistrer', 'حفظ')} ({picked.length})</Btn></div>
+          </div>)}
         <div className="mt-2 text-xs text-zinc-500">{t('La date et l’heure sont enregistrées automatiquement.', 'يتم تسجيل التاريخ والوقت تلقائياً.')}</div>
       </Card>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
@@ -2915,7 +2978,7 @@ const VIEWS = {
   fourn: () => <Hub tabs={GESTION_TABS} initial="fourn" />,
   ventes: () => <Hub tabs={VENTES_TABS} initial="comptoir" />,
   fid: Fidelite, bons: Bons,
-  pos: () => <PosEntry />, vjour: VentesJour, stockv: () => <Hub tabs={STOCKV_TABS} initial="produits" />, pts: Points,
+  pos: () => <PosEntry />, vjour: VentesJour, stockv: StockEntry, pts: Points,
   portail: () => <Fournisseur mode="portail" />, reassort: () => <Fournisseur mode="reassort" />,
   boutique: Storefront, mesp: MesPoints, users: Utilisateurs,
 };
@@ -2947,11 +3010,11 @@ function Shell({ session, lang, setLang }) {
     let off = false;
     (async () => {
       try {
-        const p = await must(sb.from('profiles').select('role, full_name, supplier_id, client_id').eq('id', session.user.id).maybeSingle());
+        const p = await must(sb.from('profiles').select('role, full_name, supplier_id, client_id, permissions').eq('id', session.user.id).maybeSingle());
         if (!p) throw new Error('PROFILE_MISSING');
         const d = await loadAll(p.role);
         if (off) return;
-        setProfile(p); setDb(d); setView(NAV[p.role][0].k); setBoot({ loading: false, error: null });
+        setProfile(p); setDb(d); setView((navFor(p.role, p.permissions)[0] || NAV[p.role][0]).k); setBoot({ loading: false, error: null });
       } catch (e) { if (!off) setBoot({ loading: false, error: e.message === 'PROFILE_MISSING' ? 'PROFILE_MISSING' : errText(e, (a) => a) }); }
     })();
     return () => { off = true; };
@@ -2996,7 +3059,7 @@ function Shell({ session, lang, setLang }) {
     </Card></div>
   );
 
-  const ctx = { db, act, reload, busy, toast, t, lang, pn, money, role, view, setView, supplierId, setSupplierId, clientId, setClientId, quote, checkout, rules: db.rules, setReceipt, userId: session.user.id, session };
+  const ctx = { db, act, reload, busy, toast, t, lang, pn, money, role, view, setView, supplierId, setSupplierId, clientId, setClientId, quote, checkout, rules: db.rules, setReceipt, userId: session.user.id, session, perms: profile ? profile.permissions : null };
   const View = VIEWS[view] || Dashboard;
   const navKey = role === 'admin' ? ({ achat: 'stock', fourn: 'stock', pos: 'ventes' }[view] || view) : view;
 
@@ -3023,7 +3086,7 @@ function Shell({ session, lang, setLang }) {
         <div className="flex flex-1">
           <aside className="m-3 me-0 hidden w-60 shrink-0 flex-col gap-1 self-start rounded-3xl bg-white/55 p-3 backdrop-blur md:flex">
             <div className="px-2 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{lang === 'ar' ? ROLE_LABEL[role][1] : ROLE_LABEL[role][0]}</div>
-            {NAV[role].map(n => (
+            {navFor(role, profile && profile.permissions).map(n => (
               <button key={n.k} onClick={() => setView(n.k)} className={`ui-pill flex items-center gap-2.5 rounded-full px-4 py-2.5 text-sm font-semibold transition ${navKey === n.k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'text-zinc-600 hover:bg-white'}`}>
                 <Icon n={n.ic} s={16} />{lang === 'ar' ? n.ar : n.fr}
               </button>
@@ -3032,7 +3095,7 @@ function Shell({ session, lang, setLang }) {
           </aside>
           <main className="min-w-0 flex-1 p-4 md:p-6">
             <div className="-mx-1 mb-4 flex gap-2 overflow-x-auto px-1 md:hidden">
-              {NAV[role].map(n => <button key={n.k} onClick={() => setView(n.k)} className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${navKey === n.k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'bg-white text-zinc-600 ring-1 ring-zinc-200'}`}><Icon n={n.ic} s={13} />{lang === 'ar' ? n.ar : n.fr}</button>)}
+              {navFor(role, profile && profile.permissions).map(n => <button key={n.k} onClick={() => setView(n.k)} className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${navKey === n.k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'bg-white text-zinc-600 ring-1 ring-zinc-200'}`}><Icon n={n.ic} s={13} />{lang === 'ar' ? n.ar : n.fr}</button>)}
             </div>
             <div key={role + view} className="fade-up"><View /></div>
           </main>
