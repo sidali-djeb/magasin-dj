@@ -499,13 +499,18 @@ function VariantEditor({ baseSku, variants, setVariants }) {
 }
 
 const colorImgs = (p, col) => { const seen = new Set(); const out = []; p.variants.filter(v => (v.color || '') === (col || '')).forEach(v => (v.images || []).forEach(i => { if (!seen.has(i.url)) { seen.add(i.url); out.push(i.url); } })); return out; };
-function VariantPicker({ p, onPick, onClose }) {
+function VariantPicker({ p, onPickMany, onClose }) {
   const { t, lang, money, pn } = useApp();
   const colors = [...new Set(p.variants.map(v => v.color || ''))];
   const [col, setCol] = useState(() => (p.variants.find(v => v.stock > 0) || p.variants[0] || {}).color || '');
   const sizes = p.variants.filter(v => (v.color || '') === col);
   const imgs = colorImgs(p, col); const gal = imgs.length ? imgs : (p.img ? [p.img] : []);
   const [gi, setGi] = useState(0); useEffect(() => setGi(0), [col]);
+  const [qty, setQty] = useState({});
+  const bump = (v, d) => setQty(q => { const n = Math.max(0, Math.min(v.stock, (q[v.id] || 0) + d)); const r = { ...q }; if (n) r[v.id] = n; else delete r[v.id]; return r; });
+  const picked = p.variants.filter(v => qty[v.id]).map(v => ({ v, qty: qty[v.id] }));
+  const nPicked = picked.reduce((a, x) => a + x.qty, 0);
+  const totPicked = picked.reduce((a, x) => a + x.qty * x.v.price, 0);
   const cname = c => { if (!c) return t('Standard', 'قياسي'); const x = parseColor(c); return lang === 'ar' && x.ar ? x.ar : x.label; };
   return (
     <Modal title={pn(p)} onClose={onClose}>
@@ -524,15 +529,21 @@ function VariantPicker({ p, onPick, onClose }) {
           </div>
         </div>
       )}
-      <div className="mb-1.5 text-xs font-medium text-zinc-500">{t('Taille', 'المقاس')}</div>
+      <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-zinc-500"><span>{t('Taille · touchez pour ajouter, +/− pour la quantité', 'المقاس · المس للإضافة، +/− للكمية')}</span></div>
       <div className="flex flex-wrap gap-2">
-        {sizes.map(v => (
-          <button key={v.id} type="button" disabled={v.stock <= 0} onClick={() => onPick(v)} className="min-w-[72px] rounded-xl border border-zinc-200 px-3 py-2 text-center text-sm transition hover:border-zinc-900 disabled:cursor-not-allowed disabled:opacity-40">
-            <div className={`font-semibold ${v.stock <= 0 ? 'line-through' : ''}`}>{v.size || t('Unique', 'واحد')}</div>
-            <div className="text-[10px] text-zinc-500">{v.stock > 0 ? `${v.stock} ${t('en stock', 'متوفر')}` : t('Épuisé', 'نفد')}</div>
-            {v.price !== p.price && <div className="tabular text-[10px] font-medium text-zinc-700">{money(v.price)}</div>}
-          </button>
-        ))}
+        {sizes.map(v => { const n = qty[v.id] || 0; return (
+          <div key={v.id} className={`min-w-[84px] rounded-xl border px-2 py-2 text-center text-sm transition ${n ? 'border-zinc-900 bg-zinc-900/5 ring-1 ring-zinc-900' : 'border-zinc-200'} ${v.stock <= 0 ? 'opacity-40' : ''}`}>
+            <button type="button" disabled={v.stock <= 0} onClick={() => bump(v, 1)} className="block w-full disabled:cursor-not-allowed">
+              <div className={`font-semibold ${v.stock <= 0 ? 'line-through' : ''}`}>{v.size || t('Unique', 'واحد')}</div>
+              <div className="text-[10px] text-zinc-500">{v.stock > 0 ? `${v.stock} ${t('en stock', 'متوفر')}` : t('Épuisé', 'نفد')}</div>
+              {v.price !== p.price && <div className="tabular text-[10px] font-medium text-zinc-700">{money(v.price)}</div>}
+            </button>
+            {n > 0 && <div className="mt-1.5 flex items-center justify-between gap-1"><button type="button" onClick={() => bump(v, -1)} className="grid h-6 w-6 place-items-center rounded-full bg-zinc-200 font-bold">−</button><span className="tabular text-sm font-bold">{n}</span><button type="button" onClick={() => bump(v, 1)} disabled={n >= v.stock} className="grid h-6 w-6 place-items-center rounded-full bg-zinc-900 font-bold text-white disabled:opacity-30">+</button></div>}
+          </div>); })}
+      </div>
+      <div className="sticky bottom-0 -mx-5 -mb-5 mt-4 flex items-center justify-between gap-3 border-t border-zinc-100 bg-white px-5 py-3">
+        <div className="text-sm"><div className="font-semibold">{nPicked} {t('article(s)', 'قطعة')}</div><div className="tabular text-xs text-zinc-500">{money(totPicked)}{picked.length > 0 && ` · ${picked.length} ${t('réf.', 'مرجع')}`}</div></div>
+        <Btn disabled={!nPicked} onClick={() => onPickMany(picked)}><Icon n="cart" s={15} />{t('Ajouter au panier', 'إضافة إلى السلة')}</Btn>
       </div>
     </Modal>
   );
@@ -1969,6 +1980,10 @@ function POS() {
   const [usePts, setUsePts] = useState(0);
   const products = smartFind(db.products.filter(p => cat === 'Toutes' || p.cat === cat), q, p => prodText(p));
   const [picking, setPicking] = useState(null);
+  const addMany = (p, list) => {
+    setCart(c => { const n = [...c]; list.forEach(({ v, qty }) => { if (v.stock <= 0 || qty <= 0) return; const i = n.findIndex(x => x.vid === v.id); if (i >= 0) n[i] = { ...n[i], qty: Math.min(v.stock, n[i].qty + qty) }; else n.push({ pid: p.id, vid: v.id, qty: Math.min(v.stock, qty) }); }); return n; });
+    toast(t(`${list.reduce((a, x) => a + x.qty, 0)} article(s) ajouté(s)`, `تمت إضافة ${list.reduce((a, x) => a + x.qty, 0)} قطعة`));
+  };
   const addV = (p, v) => {
     if (v.stock <= 0) return;
     setCart(c => c.some(x => x.vid === v.id) ? c.map(x => x.vid === v.id ? { ...x, qty: Math.min(v.stock, x.qty + 1) } : x) : [...c, { pid: p.id, vid: v.id, qty: 1 }]);
@@ -1998,7 +2013,7 @@ function POS() {
   return (
     <div className="grid gap-4 xl:grid-cols-5">
       {scanning && <ScanModal onCode={c => scanRef.current(c)} onClose={() => setScanning(false)} />}
-      {picking && <VariantPicker p={picking} onPick={v => { addV(picking, v); setPicking(null); }} onClose={() => setPicking(null)} />}
+      {picking && <VariantPicker p={picking} onPickMany={list => { addMany(picking, list); setPicking(null); }} onClose={() => setPicking(null)} />}
       {newClient && <AddClientModal onClose={() => setNewClient(false)} onCreated={id => { setClientId(id); setUsePts(0); }} />}
       <div className="xl:col-span-3">
         <PageTitle title={t('Vente · Caisse', 'البيع · الصندوق')} sub={t('Encaissement rapide, stock déduit automatiquement', 'تسجيل سريع، والمخزون يُخصم تلقائياً')} right={<Btn v="ghost" onClick={toggleFs}><Icon n="globe" s={15} />{fs ? t('Quitter le plein écran', 'إنهاء ملء الشاشة') : t('Plein écran', 'ملء الشاشة')}</Btn>} />
@@ -2099,6 +2114,10 @@ function Storefront() {
   if (sort === 'asc') list = [...list].sort((a, b) => a.price - b.price);
   if (sort === 'desc') list = [...list].sort((a, b) => b.price - a.price);
   const [picking, setPicking] = useState(null);
+  const addMany = (p, list) => {
+    setCart(c => { const n = [...c]; list.forEach(({ v, qty }) => { if (v.stock <= 0 || qty <= 0) return; const i = n.findIndex(x => x.vid === v.id); if (i >= 0) n[i] = { ...n[i], qty: Math.min(v.stock, n[i].qty + qty) }; else n.push({ pid: p.id, vid: v.id, qty: Math.min(v.stock, qty) }); }); return n; });
+    toast(t(`${list.reduce((a, x) => a + x.qty, 0)} article(s) ajouté(s)`, `تمت إضافة ${list.reduce((a, x) => a + x.qty, 0)} قطعة`));
+  };
   const addV = (p, v) => {
     if (v.stock <= 0) return;
     const e = cart.find(x => x.vid === v.id);
@@ -2121,7 +2140,7 @@ function Storefront() {
   };
   return (
     <div>
-      {picking && <VariantPicker p={picking} onPick={v => { addV(picking, v); setPicking(null); }} onClose={() => setPicking(null)} />}
+      {picking && <VariantPicker p={picking} onPickMany={list => { addMany(picking, list); setPicking(null); }} onClose={() => setPicking(null)} />}
       <div className="mb-5 overflow-hidden rounded-3xl bg-zinc-900 p-6 text-white md:p-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
