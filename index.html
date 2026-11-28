@@ -1092,35 +1092,70 @@ let h5Promise = null;
 const loadH5 = () => h5Promise || (h5Promise = new Promise((res, rej) => { if (window.Html5Qrcode) return res(window.Html5Qrcode); const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js'; sc.onload = () => res(window.Html5Qrcode); sc.onerror = () => { h5Promise = null; rej(new Error('scanner')); }; document.head.appendChild(sc); }));
 function ScanModal({ onCode, onClose }) {
   const { t } = useApp();
-  const vref = useRef(null); const [err, setErr] = useState(''); const [last, setLast] = useState('');
+  const vref = useRef(null); const fref = useRef(null);
+  const [err, setErr] = useState(''); const [last, setLast] = useState(''); const [mode, setMode] = useState('');
+  const H = useRef({ det: null, seen: { c: '', at: 0 } });
+  const hit = c => { const st = H.current.seen, n = Date.now(); if (c === st.c && n - st.at < 1800) return; st.c = c; st.at = n; setLast(c); try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} onCode(c); };
+  const hitRef = useRef(hit); hitRef.current = hit;
+  const lib = async () => { const L = await loadH5(); const F = window.Html5QrcodeSupportedFormats; return { L, F, fmts: F ? [F.CODE_128, F.EAN_13, F.EAN_8, F.UPC_A, F.CODE_39, F.QR_CODE] : undefined }; };
   useEffect(() => {
-    let stop = false, stream = null, h5 = null, raf = 0; const seen = { c: '', at: 0 };
-    const hit = c => { const n = Date.now(); if (c === seen.c && n - seen.at < 1800) return; seen.c = c; seen.at = n; setLast(c); try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} onCode(c); };
+    let stop = false, stream = null, h5 = null, raf = 0;
     (async () => {
       try {
+        if (!window.isSecureContext) throw new Error('HTTPS');
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('nocam');
+        let det = null;
         if ('BarcodeDetector' in window) {
-          const det = new window.BarcodeDetector({ formats: ['code_128', 'ean_13', 'ean_8', 'upc_a', 'code_39', 'qr_code'] });
-          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+          try { const sup = await window.BarcodeDetector.getSupportedFormats(); const want = ['code_128', 'ean_13', 'ean_8', 'upc_a', 'code_39', 'qr_code'].filter(f => sup.includes(f)); if (want.includes('code_128')) det = new window.BarcodeDetector({ formats: want }); } catch (e) { det = null; }
+        }
+        H.current.det = det;
+        if (det) {
+          setMode('native');
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
           if (stop) { stream.getTracks().forEach(x => x.stop()); return; }
           const v = vref.current; v.srcObject = stream; await v.play();
-          const loop = async () => { if (stop) return; try { const r = await det.detect(v); if (r && r[0] && r[0].rawValue) hit(r[0].rawValue); } catch (e) {} raf = setTimeout(loop, 220); };
+          const loop = async () => { if (stop) return; try { const r = await det.detect(v); if (r && r[0] && r[0].rawValue) hitRef.current(r[0].rawValue); } catch (e) {} raf = setTimeout(loop, 200); };
           loop();
         } else {
-          const H = await loadH5(); if (stop) return;
-          h5 = new H('scan-box');
-          await h5.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 120 } }, c => hit(c), () => {});
+          setMode('lib');
+          const { L, fmts } = await lib(); if (stop) return;
+          h5 = new L('scan-box', { formatsToSupport: fmts, verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+          const ok = c => hitRef.current(c);
+          try { await h5.start({ facingMode: 'environment' }, { fps: 12, videoConstraints: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }, ok, () => {}); }
+          catch (e1) { if (/Permission|NotAllowed|NotFound|NotReadable/i.test(String(e1 && (e1.name || e1.message || e1)))) throw e1; await h5.start({ facingMode: 'environment' }, { fps: 10 }, ok, () => {}); }
         }
-      } catch (e) { setErr(/Permission|NotAllowed/i.test(String(e && (e.name || e.message))) ? t('Autorisez l’accès à la caméra dans le navigateur', 'اسمح بالوصول إلى الكاميرا') : t('Caméra indisponible (HTTPS requis). Utilisez le champ code.', 'الكاميرا غير متاحة. استخدم حقل الرمز.')); }
+      } catch (e) {
+        const m = String(e && (e.name || e.message || e));
+        setErr(/HTTPS/.test(m) ? t('La caméra exige une adresse https:// sécurisée.', 'الكاميرا تتطلب عنواناً آمناً https://.')
+          : /Permission|NotAllowed/i.test(m) ? t('Autorisez l’accès à la caméra dans le navigateur (icône cadenas de la barre d’adresse), puis rouvrez le scanner.', 'اسمح بالوصول إلى الكاميرا من المتصفح (أيقونة القفل) ثم أعد فتح الماسح.')
+          : /NotFound|nocam/i.test(m) ? t('Aucune caméra détectée sur cet appareil.', 'لم يتم العثور على كاميرا في هذا الجهاز.')
+          : /NotReadable|TrackStart/i.test(m) ? t('La caméra est utilisée par une autre application. Fermez-la puis réessayez.', 'الكاميرا مستخدمة من تطبيق آخر. أغلقه وأعد المحاولة.')
+          : /scanner/.test(m) ? t('Impossible de charger le lecteur (connexion internet ?).', 'تعذر تحميل القارئ (الإنترنت؟).')
+          : t('Caméra indisponible', 'الكاميرا غير متاحة') + ' (' + m.slice(0, 60) + ')');
+      }
     })();
     return () => { stop = true; clearTimeout(raf); if (stream) stream.getTracks().forEach(x => x.stop()); if (h5) { try { h5.stop().then(() => h5.clear()).catch(() => {}); } catch (e) {} } };
   }, []);
+  const fromPhoto = async e => {
+    const file = e.target.files && e.target.files[0]; e.target.value = ''; if (!file) return;
+    try {
+      let txt = '';
+      if (H.current.det) { const bmp = await createImageBitmap(file); const r = await H.current.det.detect(bmp); txt = r && r[0] ? r[0].rawValue : ''; }
+      if (!txt) { const { L, fmts } = await lib(); const sc = new L('scan-file-tmp', { formatsToSupport: fmts, verbose: false }); txt = await sc.scanFile(file, false); try { sc.clear(); } catch (x) {} }
+      if (txt) hitRef.current(txt); else setErr(t('Code non lu sur la photo : rapprochez-vous et gardez le code bien net.', 'لم يُقرأ الرمز في الصورة: اقترب وأبقِ الرمز واضحاً.'));
+    } catch (x) { setErr(t('Code non lu sur la photo : rapprochez-vous et gardez le code bien net.', 'لم يُقرأ الرمز في الصورة: اقترب وأبقِ الرمز واضحاً.')); }
+  };
   return (
     <Modal title={t('Scanner un code-barres', 'مسح الباركود')} onClose={onClose}>
-      <div className="overflow-hidden rounded-2xl bg-black"><video ref={vref} playsInline muted className="aspect-[4/3] w-full object-cover" /><div id="scan-box" className="w-full" /></div>
-      {err ? <div className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{err}</div> : <div className="mt-3 text-center text-xs text-zinc-500">{t('Placez le code-barres devant la caméra : chaque lecture ajoute 1 article.', 'ضع الباركود أمام الكاميرا: كل قراءة تضيف قطعة.')}</div>}
+      <div className="overflow-hidden rounded-2xl bg-black"><video ref={vref} playsInline muted className={`aspect-[4/3] w-full object-cover ${mode === 'native' ? '' : 'hidden'}`} /><div id="scan-box" className="w-full" /></div>
+      <div id="scan-file-tmp" className="hidden" />
+      {err && <div className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{err}</div>}
+      {!err && <div className="mt-3 text-center text-xs text-zinc-500">{t('Tenez le téléphone à 15–25 cm, code bien à plat et net. Chaque lecture ajoute 1 article.', 'أمسك الهاتف على بعد 15–25 سم والرمز مسطحاً وواضحاً. كل قراءة تضيف قطعة.')}</div>}
       {last && <div className="mt-2 text-center font-mono text-sm font-semibold">✓ {last}</div>}
-      <div className="mt-4 flex justify-end"><Btn onClick={onClose}>{t('Terminer', 'إنهاء')}</Btn></div>
+      <div className="mt-4 flex flex-wrap justify-between gap-2">
+        <label className="cursor-pointer rounded-xl bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-700 hover:bg-zinc-200"><Icon n="camera" s={14} className="me-1.5 inline" />{t('Lire depuis une photo', 'القراءة من صورة')}<input ref={fref} type="file" accept="image/*" capture="environment" className="hidden" onChange={fromPhoto} /></label>
+        <Btn onClick={onClose}>{t('Terminer', 'إنهاء')}</Btn>
+      </div>
     </Modal>
   );
 }
@@ -1775,15 +1810,36 @@ function Ventes() {
   const filtered = from || to || fClient || fSeller || ch !== 'Tous';
   const rev = rows.reduce((s, x) => s + x.total, 0);
   const web = db.sales.filter(s => s.channel === 'Web').length;
+  const [showCh, setShowCh] = useState(false);
+  const inRange = d => (!from || d >= from) && (!to || d <= to);
+  const chRows = (db.expenses || []).filter(e => inRange(locDay(e.at)));
+  const chTotal = chRows.reduce((a, e) => a + e.amount, 0);
+  const revPeriod = db.sales.filter(s => inRange(s.date)).reduce((a, s) => a + s.total, 0);
+  const fmtDT = iso => { const d = new Date(iso); return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
   return (
     <div>
       <PageTitle title={t('Ventes', 'المبيعات')} sub={t('Magasin et site web · cliquez une ligne pour le reçu', 'المتجر والموقع · انقر على سطر لعرض الإيصال')} />
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Kpi label={t('Échanges', 'الاستبدالات')} value={rows.filter(x => x.exchangeOf).length} icon="refresh" tone="amber" hint={`${t('Différences encaissées', 'الفروقات المحصلة')}: ${money(rows.filter(x => x.exchangeOf).reduce((a, x) => a + x.total, 0))}`} />
         <Kpi label={t('Chiffre affiché', 'المبلغ المعروض')} value={money(rev)} icon="chart" tone="green" />
         <Kpi label={t('Transactions', 'المعاملات')} value={rows.length} icon="receipt" tone="blue" />
         <Kpi label={t('Ticket moyen', 'متوسط السلة')} value={money(rows.length ? rev / rows.length : 0)} icon="tag" tone="violet" hint={`${t('Web', 'ويب')}: ${web}`} />
+        <button type="button" onClick={() => setShowCh(!showCh)} className="text-start"><Kpi label={t('Charges (total)', 'المصاريف (المجموع)')} value={money(chTotal)} icon="wallet" tone="amber" hint={`${chRows.length} ${t('charge(s)', 'مصروف')} · ${showCh ? t('masquer le détail', 'إخفاء التفاصيل') : t('voir le détail', 'عرض التفاصيل')}`} /></button>
+        <Kpi label={t('Ventes − charges', 'المبيعات − المصاريف')} value={money(revPeriod - chTotal)} icon="chart" tone={revPeriod - chTotal >= 0 ? 'green' : 'violet'} hint={`${t('Ventes', 'المبيعات')} ${money(revPeriod)} · ${t('période choisie', 'الفترة المحددة')}`} />
       </div>
+      {showCh && (
+        <Card className="mb-4 overflow-hidden">
+          <div className="border-b border-zinc-100 px-4 py-3 text-sm font-semibold">{t('Détail des charges', 'تفاصيل المصاريف')} · {from || '…'} → {to || '…'}</div>
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>{[t('Date & heure', 'التاريخ والوقت'), t('Achat / charge', 'المصروف'), t('Par', 'بواسطة'), t('Montant', 'المبلغ')].map((h, i) => <th key={i} className="px-4 py-2.5 text-start font-semibold">{h}</th>)}</tr></thead>
+            <tbody className="divide-y divide-zinc-100">
+              {chRows.map(e => <tr key={e.id}><td className="tabular whitespace-nowrap px-4 py-2.5 text-zinc-500">{fmtDT(e.at)}</td><td className="px-4 py-2.5 font-medium">{e.label}</td><td className="px-4 py-2.5 text-zinc-500">{e.by || '—'}</td><td className="tabular px-4 py-2.5 font-semibold">{money(e.amount)}</td></tr>)}
+              {chRows.length === 0 && <tr><td colSpan={4} className="p-6 text-center text-zinc-500">{t('Aucune charge sur cette période', 'لا توجد مصاريف في هذه الفترة')}</td></tr>}
+            </tbody>
+            <tfoot><tr className="bg-zinc-50 font-semibold"><td className="px-4 py-2.5" colSpan={3}>{t('Total des charges', 'مجموع المصاريف')}</td><td className="tabular px-4 py-2.5">{money(chTotal)}</td></tr></tfoot>
+          </table></div>
+        </Card>
+      )}
       <Card className="overflow-hidden">
         <div className="grid gap-3 border-b border-zinc-100 p-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label={t('Du', 'من')}><Input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
@@ -2474,23 +2530,43 @@ function Fournisseur({ mode }) {
 
 /* ───────────────────────── Utilisateurs & rôles (admin) ───────────────────────── */
 const PERMS = [
-  { k: 'pos', fr: 'Comptoir (vente)', ar: 'الصندوق (البيع)' },
-  { k: 'charges', fr: 'Charges (dépenses)', ar: 'المصاريف' },
-  { k: 'stock', fr: 'Stock : consulter les produits', ar: 'المخزون: عرض المنتجات' },
-  { k: 'achats', fr: 'Achats, réceptions, fournisseurs (lecture)', ar: 'المشتريات والاستلام والموردون (عرض)' },
-  { k: 'points', fr: 'Mes points', ar: 'نقاطي' },
+  { g: ['Ventes', 'المبيعات'], k: 'pos', fr: 'Comptoir (vente et échange)', ar: 'الصندوق (البيع والاستبدال)', def: true },
+  { g: ['Ventes', 'المبيعات'], k: 'journal', fr: 'Journal de vente', ar: 'سجل المبيعات', def: false },
+  { g: ['Ventes', 'المبيعات'], k: 'charges', fr: 'Charges (dépenses)', ar: 'المصاريف', def: true },
+  { g: ['Ventes', 'المبيعات'], k: 'pts', fr: 'Mes points', ar: 'نقاطي', def: true },
+  { g: ['Stock', 'المخزون'], k: 'stock', fr: 'Produits & stock (consulter)', ar: 'المنتجات والمخزون (عرض)', def: true },
+  { g: ['Stock', 'المخزون'], k: 'inventaire', fr: 'Inventaire', ar: 'الجرد', def: false },
+  { g: ['Stock', 'المخزون'], k: 'achats', fr: 'Achats', ar: 'المشتريات', def: true },
+  { g: ['Stock', 'المخزون'], k: 'recep', fr: 'Bons de réception', ar: 'سندات الاستلام', def: true },
+  { g: ['Stock', 'المخزون'], k: 'fourn', fr: 'Fournisseurs', ar: 'الموردون', def: true },
+  { g: ['Autres pages', 'صفحات أخرى'], k: 'dash', fr: 'Tableau de bord', ar: 'لوحة القيادة', def: false },
+  { g: ['Autres pages', 'صفحات أخرى'], k: 'fid', fr: 'Système de fidélité', ar: 'نظام الولاء', def: false },
+  { g: ['Autres pages', 'صفحات أخرى'], k: 'bons', fr: "Bons d'achat", ar: 'قسائم الشراء', def: false },
 ];
-const can = (role, perms, k) => role === 'admin' || (!perms || perms[k] !== false);
-const navFor = (role, perms) => (NAV[role] || []).filter(n => role !== 'vendeur' || (n.k === 'pos' ? (can(role, perms, 'pos') || can(role, perms, 'charges')) : n.k === 'stockv' ? (can(role, perms, 'stock') || can(role, perms, 'achats')) : n.k === 'pts' ? can(role, perms, 'points') : true));
+const PERM_LEGACY = { recep: 'achats', fourn: 'achats', pts: 'points' };
+const can = (role, perms, k) => {
+  if (role === 'admin') return true;
+  const pm = perms || {};
+  if (k in pm) return !!pm[k];
+  const lk = PERM_LEGACY[k]; if (lk && lk in pm) return !!pm[lk];
+  const d = PERMS.find(x => x.k === k); return d ? d.def : false;
+};
+const NAV_NEEDS = { pos: ['pos', 'journal', 'charges'], stockv: ['stock', 'inventaire', 'achats', 'recep', 'fourn'], pts: ['pts'], dash: ['dash'], fid: ['fid'], bons: ['bons'] };
+const navFor = (role, perms) => (NAV[role] || []).filter(n => role !== 'vendeur' || (NAV_NEEDS[n.k] || []).some(k => can(role, perms, k)));
 function PermsModal({ u, onClose, onSaved }) {
   const { act, t, lang } = useApp();
-  const [perm, setPerm] = useState(() => Object.fromEntries(PERMS.map(x => [x.k, !u.permissions || u.permissions[x.k] !== false])));
+  const [perm, setPerm] = useState(() => Object.fromEntries(PERMS.map(x => [x.k, can('vendeur', u.permissions, x.k)])));
   const save = async () => { const ok = await act(() => must(sb.rpc('admin_set_permissions', { p_user: u.id, p_perms: perm })), t('Accès mis à jour', 'تم تحديث الصلاحيات')); if (ok) { onSaved(); onClose(); } };
+  const all = v => setPerm(Object.fromEntries(PERMS.map(x => [x.k, v])));
+  const groups = [...new Set(PERMS.map(x => x.g[0]))];
   return (
     <Modal title={`${t('Accès', 'الصلاحيات')} · ${u.full_name || u.email}`} onClose={onClose}>
-      <p className="mb-3 text-sm text-zinc-500">{t('Cochez les parties de l’application que cette personne peut ouvrir. Seul l’admin peut modifier ces accès.', 'حدد أجزاء التطبيق التي يمكن لهذا الشخص فتحها. المدير وحده يمكنه تعديل الصلاحيات.')}</p>
-      <div className="space-y-2">{PERMS.map(x => (
-        <label key={x.k} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-sm ${perm[x.k] ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200'}`}><input type="checkbox" checked={!!perm[x.k]} onChange={e => setPerm({ ...perm, [x.k]: e.target.checked })} className="h-4 w-4" /><span className="font-medium">{lang === 'ar' ? x.ar : x.fr}</span></label>))}
+      <p className="mb-3 text-sm text-zinc-500">{t('Cochez les pages de la plateforme que cette personne peut ouvrir. Les modifications (créer, supprimer, régler) restent réservées à l’admin. Seul l’admin peut changer ces accès.', 'حدد صفحات المنصة التي يمكن لهذا الشخص فتحها. التعديلات (إنشاء، حذف، ضبط) تبقى للمدير. المدير وحده يغير الصلاحيات.')}</p>
+      <div className="mb-3 flex gap-2"><button type="button" onClick={() => all(true)} className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-200">{t('Tout cocher', 'تحديد الكل')}</button><button type="button" onClick={() => all(false)} className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-200">{t('Tout décocher', 'إلغاء الكل')}</button></div>
+      <div className="max-h-[55vh] space-y-3 overflow-auto pe-1">{groups.map(g => (
+        <div key={g}><div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">{lang === 'ar' ? PERMS.find(x => x.g[0] === g).g[1] : g}</div>
+          <div className="space-y-1.5">{PERMS.filter(x => x.g[0] === g).map(x => (
+            <label key={x.k} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-sm ${perm[x.k] ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200'}`}><input type="checkbox" checked={!!perm[x.k]} onChange={e => setPerm({ ...perm, [x.k]: e.target.checked })} className="h-4 w-4" /><span className="font-medium">{lang === 'ar' ? x.ar : x.fr}</span></label>))}</div></div>))}
       </div>
       <div className="mt-4 flex justify-end gap-2"><Btn v="ghost" onClick={onClose}>{t('Annuler', 'إلغاء')}</Btn><Btn onClick={save}><Icon n="check" s={14} />{t('Enregistrer', 'حفظ')}</Btn></div>
     </Modal>
@@ -2559,7 +2635,7 @@ function Utilisateurs() {
                       {Object.keys(RL).map(k => <option key={k} value={k}>{RL[k][lang === 'ar' ? 1 : 0]}</option>)}
                     </select>
                   </td>
-                  <td className="px-4 py-3">{u.role === 'vendeur' ? <Btn v="soft" className="!px-3 !py-1 text-xs" onClick={() => setPermU(u)}><Icon n="user" s={13} />{t('Accès', 'الصلاحيات')} · {PERMS.filter(x => !u.permissions || u.permissions[x.k] !== false).length}/{PERMS.length}</Btn> : <span className="text-zinc-400">{u.role === 'admin' ? t('Tout', 'الكل') : '—'}</span>}</td>
+                  <td className="px-4 py-3">{u.role === 'vendeur' ? <Btn v="soft" className="!px-3 !py-1 text-xs" onClick={() => setPermU(u)}><Icon n="user" s={13} />{t('Accès', 'الصلاحيات')} · {PERMS.filter(x => can('vendeur', u.permissions, x.k)).length}/{PERMS.length}</Btn> : <span className="text-zinc-400">{u.role === 'admin' ? t('Tout', 'الكل') : '—'}</span>}</td>
                   <td className="px-4 py-3">
                     {u.role === 'fournisseur'
                       ? <select value={u.supplier_id || ''} onChange={e => setRole(u, 'fournisseur', e.target.value)} className={sel}><option value="">{t('— choisir —', '— اختر —')}</option>{db.suppliers.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
@@ -2588,6 +2664,9 @@ const NAV = {
   vendeur: [
     { k: 'pos', fr: 'Ventes · Comptoir', ar: 'المبيعات · الصندوق', ic: 'cart' },
     { k: 'stockv', fr: 'Stock', ar: 'المخزون', ic: 'box' },
+    { k: 'dash', fr: 'Tableau de bord', ar: 'لوحة القيادة', ic: 'dash' },
+    { k: 'fid', fr: 'Système de fidélité', ar: 'نظام الولاء', ic: 'star' },
+    { k: 'bons', fr: "Bons d'achat", ar: 'قسائم الشراء', ic: 'gift' },
     { k: 'pts', fr: 'Mes points', ar: 'نقاطي', ic: 'star' },
   ],
   fournisseur: [
@@ -2922,12 +3001,12 @@ function ThemePicker() {
 function PosEntry() {
   const { role, perms } = useApp();
   if (role === 'admin') return <Hub tabs={VENTES_TABS} initial="comptoir" />;
-  const tabs = COMPTOIR_TABS.filter(x => can(role, perms, x.k === 'comptoir' ? 'pos' : 'charges'));
+  const tabs = COMPTOIR_TABS.filter(x => can(role, perms, { comptoir: 'pos', journal: 'journal', charges: 'charges' }[x.k]));
   return tabs.length ? <Hub tabs={tabs} initial={tabs[0].k} /> : null;
 }
 function StockEntry() {
   const { role, perms } = useApp();
-  const tabs = STOCKV_TABS.filter(x => can(role, perms, x.k === 'produits' ? 'stock' : 'achats'));
+  const tabs = STOCKV_TABS.filter(x => can(role, perms, { produits: 'stock', inventaire: 'inventaire', achat: 'achats', recep: 'recep', fourn: 'fourn' }[x.k]));
   return tabs.length ? <Hub tabs={tabs} initial={tabs[0].k} /> : null;
 }
 function Hub({ tabs, initial }) {
@@ -2979,6 +3058,7 @@ function Points() {
 }
 const STOCKV_TABS = [
   { k: 'produits', fr: 'Produits & stock', ar: 'المنتجات والمخزون', ic: 'box', C: () => <StockView readonly /> },
+  { k: 'inventaire', fr: 'Inventaire', ar: 'الجرد', ic: 'check', C: Inventaire },
   { k: 'achat', fr: 'Achats', ar: 'المشتريات', ic: 'truck', C: Achats },
   { k: 'recep', fr: 'Bons de réception', ar: 'سندات الاستلام', ic: 'receipt', C: Receptions },
   { k: 'fourn', fr: 'Fournisseurs', ar: 'الموردون', ic: 'users', C: Fournisseurs },
@@ -3146,6 +3226,7 @@ const VENTES_TABS = [
 ];
 const COMPTOIR_TABS = [
   { k: 'comptoir', fr: 'Comptoir', ar: 'الصندوق', ic: 'cart', C: POS },
+  { k: 'journal', fr: 'Journal de vente', ar: 'سجل المبيعات', ic: 'receipt', C: Ventes },
   { k: 'charges', fr: 'Charges', ar: 'المصاريف', ic: 'wallet', C: Charges },
 ];
 const VIEWS = {
