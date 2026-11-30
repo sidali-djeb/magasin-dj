@@ -147,28 +147,30 @@ const errText = (e, t) => {
   return m;
 };
 
+/* PostgREST renvoie au maximum 1000 lignes par requête : on lit par pages pour ne rien perdre */
+const pageAll = async mk => { let out = []; for (let from = 0; ; from += 1000) { const r = (await must(mk().range(from, from + 999))) || []; out = out.concat(r); if (r.length < 1000) break; if (from > 50000) break; } return out; };
 async function loadAll(role) {
   const rows = async q => (await must(q)) || [];
-  const prodQ = role === 'client' ? sb.from('storefront_products').select('*').order('name') : sb.from('products').select('*').eq('active', true).order('name');
+  const prodQ = () => role === 'client' ? sb.from('storefront_products').select('*').order('name').order('id') : sb.from('products').select('*').eq('active', true).order('name').order('id');
   const [prods, sups, cls, sales, pos, vs, rl, vars, staff, mvs] = await Promise.all([
-    rows(prodQ),
-    rows(sb.from('suppliers').select('*').order('name')),
-    rows(sb.from('clients').select('*').order('name')),
-    rows(sb.from('sales').select('*, sale_items(*)').order('created_at', { ascending: false }).limit(1000)),
-    rows(sb.from('purchase_orders').select('*, purchase_order_items(*)').order('created_at', { ascending: false })),
-    rows(sb.from('vouchers').select('*').order('created_at', { ascending: false })),
+    pageAll(prodQ),
+    pageAll(() => sb.from('suppliers').select('*').order('name').order('id')),
+    pageAll(() => sb.from('clients').select('*').order('name').order('id')),
+    pageAll(() => sb.from('sales').select('*, sale_items(*)').order('created_at', { ascending: false }).order('id')),
+    pageAll(() => sb.from('purchase_orders').select('*, purchase_order_items(*)').order('created_at', { ascending: false }).order('id')),
+    pageAll(() => sb.from('vouchers').select('*').order('created_at', { ascending: false }).order('id')),
     rows(sb.from('loyalty_rules').select('*').eq('id', 1)),
-    rows(role === 'client' ? sb.from('storefront_variants').select('*') : sb.from('product_variants').select('*').eq('active', true).order('created_at')),
+    pageAll(() => role === 'client' ? sb.from('storefront_variants').select('*').order('id') : sb.from('product_variants').select('*').eq('active', true).order('created_at').order('id')),
     role === 'admin' ? (async () => { const r = await sb.rpc('admin_list_users'); return r.data || []; })() : Promise.resolve([]),
-    (role === 'admin' || role === 'vendeur') ? (async () => { return (await sb.from('stock_movements').select('variant_id,product_id,delta,ref_id,created_at,note,created_by').eq('reason', 'purchase_receipt').order('created_at', { ascending: true }).limit(2000)).data || []; })() : Promise.resolve([]),
+    (role === 'admin' || role === 'vendeur') ? pageAll(() => sb.from('stock_movements').select('id,variant_id,product_id,delta,ref_id,created_at,note,created_by').eq('reason', 'purchase_receipt').order('created_at', { ascending: true }).order('id')) : Promise.resolve([]),
   ]);
   const expTypeRows = role === 'client' ? [] : await rows(sb.from('expense_types').select('id,name').order('created_at'));
   if (role === 'admin' || role === 'vendeur') {
     const sr = (await rows(sb.from('shop_settings').select('*').eq('id', 1)))[0];
     if (sr) SHOP = { name: sr.name || BRAND, address: sr.address || '', phone: sr.phone || '', footer: sr.footer || '', logo: sr.logo || '', showLogo: sr.show_logo !== false, showName: sr.show_name !== false, showAddress: sr.show_address !== false, ticketW: clampN(sr.ticket_width, 40, 120, 80), ticketFont: clampN(sr.ticket_font, 8, 18, 12), a4Margin: clampN(sr.a4_margin, 5, 25, 12), labelW: clampN(sr.label_w, 25, 110, 50), labelH: clampN(sr.label_h, 15, 80, 30) };
   }
-  const exps = role === 'client' ? [] : await rows(sb.from('expenses').select('*').order('created_at', { ascending: false }).limit(2000));
-  const exRows = (role === 'admin' || role === 'vendeur') ? await rows(sb.from('exchange_items').select('*').limit(5000)) : [];
+  const exps = role === 'client' ? [] : await pageAll(() => sb.from('expenses').select('*').order('created_at', { ascending: false }).order('id'));
+  const exRows = (role === 'admin' || role === 'vendeur') ? await pageAll(() => sb.from('exchange_items').select('*').order('created_at').order('id')) : [];
   const retBySale = {}, retQty = {};
   exRows.forEach(e => { (retBySale[e.sale_id] = retBySale[e.sale_id] || []).push({ name: e.name, ar: e.name_ar || e.name, qty: e.qty, credit: Number(e.unit_credit) }); retQty[e.sale_item_id] = (retQty[e.sale_item_id] || 0) + e.qty; });
   const rcMap = new Map();
@@ -178,7 +180,7 @@ async function loadAll(role) {
   const pPrice = Object.fromEntries(prods.map(x => [x.id, Number(x.price)]));
   const colorRows = await rows(sb.from('product_colors').select('id,name,hex').order('name'));
   const imgBy = {};
-  (await rows(sb.from('variant_images').select('id,variant_id,url,position').order('position').order('created_at'))).forEach(i => { (imgBy[i.variant_id] = imgBy[i.variant_id] || []).push({ id: i.id, url: i.url }); });
+  (await pageAll(() => sb.from('variant_images').select('id,variant_id,url,position').order('position').order('created_at').order('id'))).forEach(i => { (imgBy[i.variant_id] = imgBy[i.variant_id] || []).push({ id: i.id, url: i.url }); });
   const byP = {};
   vars.forEach(v => { (byP[v.product_id] = byP[v.product_id] || []).push({ images: imgBy[v.id] || [], id: v.id, pid: v.product_id, color: v.color || '', size: v.size || '', sku: v.sku || '', priceOverride: role === 'client' || v.price === null ? null : Number(v.price), price: v.price === null || v.price === undefined ? pPrice[v.product_id] : Number(v.price), stock: v.stock }); });
   const sizeIdx = z => { const i = SIZE_ORDER.indexOf(z); return i < 0 ? 999 : i; };
@@ -2863,7 +2865,7 @@ function InventaireJournal() {
   const [mv, setMv] = useState(null);
   const [openS, setOpenS] = useState({});
   const sig = db.products.reduce((a, p) => a + p.stock, 0);
-  useEffect(() => { let off = false; (async () => { const r = await sb.from('stock_movements').select('id,variant_id,product_id,delta,note,created_at,created_by').ilike('note', 'Inventaire%').order('created_at', { ascending: false }).limit(5000); if (!off) setMv(r.error ? [] : r.data); })(); return () => { off = true; }; }, [sig]);
+  useEffect(() => { let off = false; (async () => { let data = []; try { data = await pageAll(() => sb.from('stock_movements').select('id,variant_id,product_id,delta,note,created_at,created_by').ilike('note', 'Inventaire%').order('created_at', { ascending: false }).order('id')); } catch (e) { data = []; } if (!off) setMv(data); })(); return () => { off = true; }; }, [sig]);
   const staffName = Object.fromEntries((db.staff || []).map(u => [u.id, u.name]));
   const byV = {}; db.products.forEach(p => p.variants.forEach(v => { byV[v.id] = { p, v }; }));
   const sessions = (() => {
