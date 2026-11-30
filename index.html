@@ -1163,8 +1163,19 @@ function ScanModal({ onCode, onClose }) {
   );
 }
 /* ───────────────────────── Import / Export produits (CSV, ouvrable dans Excel) ───────────────────────── */
-const IE_COLS = ['sku_produit', 'nom', 'nom_ar', 'categorie', 'prix', 'cout', 'seuil', 'fournisseur', 'tissu', 'couleur', 'taille', 'sku_variante', 'prix_variante', 'stock'];
-const IE_ALIAS = { sku: 'sku_produit', ref: 'sku_produit', reference: 'sku_produit', produit: 'nom', name: 'nom', designation: 'nom', arabe: 'nom_ar', category: 'categorie', price: 'prix', cost: 'cout', cout_achat: 'cout', seuil_alerte: 'seuil', reorder: 'seuil', supplier: 'fournisseur', fabric: 'tissu', matiere: 'tissu', color: 'couleur', size: 'taille', sku_var: 'sku_variante', prix_var: 'prix_variante', quantite: 'stock', qte: 'stock', qty: 'stock' };
+const IE_COLS = ['sku_produit', 'nom', 'nom_ar', 'categorie', 'prix', 'cout', 'seuil', 'fournisseur', 'tissu', 'couleur', 'couleur_hex', 'taille', 'sku_variante', 'prix_variante', 'stock'];
+const IE_ALIAS = { hex: 'couleur_hex', code_couleur: 'couleur_hex', hexa: 'couleur_hex', sku: 'sku_produit', ref: 'sku_produit', reference: 'sku_produit', produit: 'nom', name: 'nom', designation: 'nom', arabe: 'nom_ar', category: 'categorie', price: 'prix', cost: 'cout', cout_achat: 'cout', seuil_alerte: 'seuil', reorder: 'seuil', supplier: 'fournisseur', fabric: 'tissu', matiere: 'tissu', color: 'couleur', size: 'taille', sku_var: 'sku_variante', prix_var: 'prix_variante', quantite: 'stock', qte: 'stock', qty: 'stock' };
+/* Couleur lue dans un fichier : donne la même valeur que celle déjà enregistrée (pour garder pastille et photos de la couleur) */
+const resolveColor = (db, name, hex) => {
+  name = String(name || '').trim(); hex = String(hex || '').trim();
+  const m = name.match(/^(.*?):(#[0-9a-fA-F]{6})$/); if (m) { name = m[1].trim() || m[2]; hex = hex || m[2]; }
+  if (!name) return '';
+  const std = COLORS.find(x => x.fr.toLowerCase() === name.toLowerCase()); if (std) return std.fr;
+  const saved = (db.colors || []).find(c => c.name.toLowerCase() === name.toLowerCase()); if (saved) return `${saved.name}:${saved.hex}`;
+  for (const pr of db.products) for (const v of pr.variants) if (v.color && parseColor(v.color).label.toLowerCase() === name.toLowerCase()) return v.color;
+  return /^#[0-9a-fA-F]{6}$/.test(hex) ? `${name}:${hex.toLowerCase()}` : name;
+};
+const sameColor = (a, b) => (a || '') === (b || '') || (a && b && parseColor(a).label.toLowerCase() === parseColor(b).label.toLowerCase());
 const ieKey = h => { const k = String(h || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); return IE_ALIAS[k] || k; };
 function parseCSV(text) {
   text = String(text || '').replace(/^﻿/, '');
@@ -1192,10 +1203,10 @@ function downloadCSV(name, lines) {
 function exportProducts(db) {
   const sup = Object.fromEntries(db.suppliers.map(x => [x.id, x.name]));
   const lines = [IE_COLS];
-  db.products.forEach(p => { const vs = p.variants.length ? p.variants : [{ color: '', size: '', sku: '', priceOverride: null, stock: p.stock }]; vs.forEach(v => lines.push([p.sku, p.name, p.ar === p.name ? '' : p.ar, p.cat, p.price, p.cost, p.reorder, sup[p.sup] || '', p.fabric, v.color, v.size, v.sku, v.priceOverride === null || v.priceOverride === undefined ? '' : v.priceOverride, v.stock])); });
+  db.products.forEach(p => { const vs = p.variants.length ? p.variants : [{ color: '', size: '', sku: '', priceOverride: null, stock: p.stock }]; vs.forEach(v => lines.push([p.sku, p.name, p.ar === p.name ? '' : p.ar, p.cat, p.price, p.cost, p.reorder, sup[p.sup] || '', p.fabric, v.color ? parseColor(v.color).label : '', v.color && /:#[0-9a-fA-F]{6}$/.test(v.color) ? parseColor(v.color).hex : '', v.size, v.sku, v.priceOverride === null || v.priceOverride === undefined ? '' : v.priceOverride, v.stock])); });
   downloadCSV(`produits-${today()}.csv`, lines);
 }
-const downloadTemplate = () => downloadCSV('modele-import-produits.csv', [IE_COLS, ['JEA-001', 'Jean slim', '', 'Hommes', 5000, 2500, 5, '', 'Denim', 'Bleu', '30', '', '', 10], ['JEA-001', 'Jean slim', '', 'Hommes', 5000, 2500, 5, '', 'Denim', 'Bleu', '32', '', '', 8], ['JEA-001', 'Jean slim', '', 'Hommes', 5000, 2500, 5, '', 'Denim', 'Noir', '30', '', 5500, 4]]);
+const downloadTemplate = () => downloadCSV('modele-import-produits.csv', [IE_COLS, ['JEA-001', 'Jean slim', '', 'Hommes', 5000, 2500, 5, '', 'Denim', 'Bleu', '', '30', '', '', 10], ['JEA-001', 'Jean slim', '', 'Hommes', 5000, 2500, 5, '', 'Denim', 'Bleu', '', '32', '', '', 8], ['JEA-001', 'Jean slim', '', 'Hommes', 5000, 2500, 5, '', 'Denim', 'Bordeaux', '#7f1d1d', '30', '', 5500, 4]]);
 function planImport(db, rows) {
   const groups = new Map(); let ignored = 0;
   rows.forEach(r => {
@@ -1224,8 +1235,8 @@ function ImportModal({ onClose }) {
           if (g.existing) { pid = g.existing.id; if (Object.keys(fields).length) await must(sb.from('products').update(fields).eq('id', pid)); updated++; }
           else { const row = await must(sb.from('products').insert({ sku: g.key, name: r0.nom, category: 'hommes', price: 0, cost: 0, emoji: '🏷️', ...fields }).select().single()); pid = row.id; created++; }
           g.rows.forEach(r => {
-            const nv = { color: r.couleur || '', size: r.taille || '', sku: (r.sku_variante || '').toUpperCase(), price: r.prix_variante === '' ? '' : +r.prix_variante, stock: Math.max(0, Math.floor(+r.stock) || 0) };
-            const i = base.findIndex(v => (nv.sku && (v.sku || '').toUpperCase() === nv.sku) || (!nv.sku && (v.color || '') === nv.color && (v.size || '') === nv.size));
+            const nv = { color: resolveColor(db, r.couleur, r.couleur_hex), size: r.taille || '', sku: (r.sku_variante || '').toUpperCase(), price: r.prix_variante === '' ? '' : +r.prix_variante, stock: Math.max(0, Math.floor(+r.stock) || 0) };
+            const i = base.findIndex(v => (nv.sku && (v.sku || '').toUpperCase() === nv.sku) || (!nv.sku && sameColor(v.color, nv.color) && (v.size || '') === nv.size));
             if (i >= 0) base[i] = { ...base[i], ...nv, sku: nv.sku || base[i].sku }; else base.push(nv);
           });
           if (!base.length) base.push({ color: '', size: '', sku: '', price: '', stock: 0 });
@@ -1861,8 +1872,64 @@ function Ventes() {
 }
 
 /* ───────────────────────── Fidélité ───────────────────────── */
+/* ───────────────────────── Clients : import / export CSV ───────────────────────── */
+const IC_COLS = ['nom', 'telephone', 'email', 'adresse', 'wilaya', 'commune', 'points', 'cumul_points', 'depenses', 'palier'];
+const IC_ALIAS = { name: 'nom', client: 'nom', nom_client: 'nom', nom_et_prenom: 'nom', tel: 'telephone', phone: 'telephone', mobile: 'telephone', portable: 'telephone', telephone_mobile: 'telephone', mail: 'email', e_mail: 'email', address: 'adresse', solde: 'points', points_initiaux: 'points', solde_points: 'points' };
+const icKey = h => { const k = String(h || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); return IC_ALIAS[k] || k; };
+const digits = x => String(x || '').replace(/\D/g, '');
+function exportClients(db) {
+  const r = db.rules;
+  downloadCSV(`clients-${today()}.csv`, [IC_COLS, ...db.clients.map(c => [c.name, c.phone, c.email, c.address, c.wilaya, c.commune, c.pts, c.earned, c.spend, tierOf(c.earned, r)])]);
+}
+const downloadClientTemplate = () => downloadCSV('modele-import-clients.csv', [IC_COLS.slice(0, 7), ['Ahmed Benali', '0555123456', 'ahmed@mail.com', '12 rue des Frères', '16 - Alger', 'Kouba', 0], ['Sara Merabet', '0661987654', '', '', '31 - Oran', '', 150]]);
+function planClients(db, rows) {
+  const seen = new Set(); const list = []; let ignored = 0;
+  rows.forEach(raw => {
+    const r = Object.fromEntries(Object.entries(raw).map(([k, v]) => [icKey(k), v]));
+    const name = String(r.nom || '').trim(); const email = String(r.email || '').trim().toLowerCase(); const ph = digits(r.telephone);
+    if (!name) { ignored++; return; }
+    const key = email || (ph.length >= 8 ? ph : name.toLowerCase());
+    if (seen.has(key)) { ignored++; return; } seen.add(key);
+    const existing = db.clients.find(c => (email && (c.email || '').toLowerCase() === email) || (ph.length >= 8 && digits(c.phone) === ph)) || null;
+    const pts = Math.max(0, Math.floor(+String(r.points || '').replace(',', '.')) || 0);
+    list.push({ key, name, email, phone: String(r.telephone || '').trim(), address: String(r.adresse || '').trim(), wilaya: String(r.wilaya || '').trim(), commune: String(r.commune || '').trim(), pts, existing });
+  });
+  return { list, ignored };
+}
+function ClientImportModal({ onClose }) {
+  const { db, act, t, toast } = useApp();
+  const [plan, setPlan] = useState(null); const [fileName, setFileName] = useState('');
+  const onFile = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; setFileName(f.name); const rows = parseCSV(await f.text()); if (!rows.length) { toast(t('Fichier vide ou illisible', 'ملف فارغ أو غير مقروء'), 'err'); setPlan(null); return; } setPlan(planClients(db, rows)); };
+  const run = async () => {
+    const errs = []; let created = 0, updated = 0;
+    const done = await act(async () => {
+      for (const g of plan.list) {
+        try {
+          const fields = {}; if (g.phone) fields.phone = g.phone; if (g.email) fields.email = g.email; if (g.address) fields.address = g.address; if (g.wilaya) fields.wilaya = g.wilaya; if (g.commune) fields.commune = g.commune;
+          if (g.existing) { if (Object.keys(fields).length) await must(sb.from('clients').update(fields).eq('id', g.existing.id)); updated++; }
+          else { const row = await must(sb.from('clients').insert({ name: g.name, ...fields }).select('id').single()); created++; if (g.pts > 0) await must(sb.rpc('adjust_points', { p_client_id: row.id, p_delta: g.pts, p_note: 'Import clients' })); }
+        } catch (e) { errs.push(`${g.name}: ${errText(e, t)}`); }
+      }
+    }, null);
+    if (done) { if (errs.length) toast(t(`${created} créé(s), ${updated} mis à jour, ${errs.length} erreur(s) : ${errs[0]}`, `${created} جديد، ${updated} محدّث، ${errs.length} أخطاء: ${errs[0]}`), 'err'); else toast(t(`Import terminé : ${created} client(s) créé(s), ${updated} mis à jour`, `اكتمل الاستيراد: ${created} زبون جديد، ${updated} محدّث`)); onClose(); }
+  };
+  return (
+    <Modal title={t('Importer des clients', 'استيراد الزبائن')} onClose={onClose} wide>
+      <div className="space-y-3 text-sm">
+        <p className="text-zinc-600">{t('Fichier CSV (Excel → Enregistrer sous → CSV). Colonnes : nom (obligatoire), telephone, email, adresse, wilaya, commune, points. Un client déjà présent (même email ou même téléphone) est complété, jamais dupliqué. Les points ne servent que pour un nouveau client (solde de départ).', 'ملف CSV. الأعمدة: الاسم (إلزامي)، الهاتف، البريد، العنوان، الولاية، البلدية، النقاط. الزبون الموجود (نفس البريد أو الهاتف) يتم تحديثه دون تكرار. النقاط تُستعمل للزبون الجديد فقط (رصيد البداية).')}</p>
+        <div className="flex flex-wrap items-center gap-2"><label className="cursor-pointer rounded-full bg-zinc-900 px-4 py-2 text-sm font-semibold text-white">{t('Choisir un fichier', 'اختيار ملف')}<input type="file" accept=".csv,text/csv,.txt" className="hidden" onChange={onFile} /></label><span className="text-xs text-zinc-500">{fileName}</span><button className="ms-auto text-xs text-sky-700 underline" onClick={downloadClientTemplate}>{t('Télécharger un modèle', 'تحميل نموذج')}</button></div>
+        {plan && <div className="rounded-2xl bg-zinc-50 p-3">
+          <div className="mb-2 flex flex-wrap gap-2"><Badge tone="green">{plan.list.filter(g => !g.existing).length} {t('nouveau(x)', 'جديد')}</Badge><Badge tone="blue">{plan.list.filter(g => g.existing).length} {t('déjà présent(s)', 'موجود')}</Badge>{plan.ignored > 0 && <Badge tone="amber">{plan.ignored} {t('ligne(s) ignorée(s)', 'سطر مهمل')}</Badge>}</div>
+          <div className="max-h-48 divide-y divide-zinc-100 overflow-y-auto text-xs">{plan.list.slice(0, 80).map(g => <div key={g.key} className="flex items-center justify-between gap-2 py-1"><span className="truncate font-medium">{g.name}</span><span className="truncate text-zinc-500">{g.phone || g.email || '—'}</span><span className="shrink-0 text-zinc-500">{g.existing ? t('complété', 'تحديث') : t('nouveau', 'جديد')}{g.pts > 0 && !g.existing ? ` · ${g.pts} pts` : ''}</span></div>)}</div>
+        </div>}
+      </div>
+      <div className="mt-4 flex justify-end gap-2"><Btn v="ghost" onClick={onClose}>{t('Annuler', 'إلغاء')}</Btn><Btn disabled={!plan || !plan.list.length} onClick={run}><Icon n="check" s={14} />{t('Importer', 'استيراد')}</Btn></div>
+    </Modal>
+  );
+}
 function Fidelite() {
-  const { db, act, t, money, toast } = useApp();
+  const { db, act, t, money, toast, role } = useApp();
+  const [importingC, setImportingC] = useState(false);
   const r = db.rules;
   const [editC, setEditC] = useState(null);
   const [f, setF] = useState(() => ({ perDA: r.perDA, redeemValue: r.redeemValue, silver: r.tiers.Silver, gold: r.tiers.Gold, mS: r.mult.Silver, mG: r.mult.Gold, dS: r.disc.Silver, dG: r.disc.Gold }));
@@ -1901,7 +1968,8 @@ function Fidelite() {
         </Card>
         <Card className="overflow-hidden xl:col-span-2">
           {editC && <AddClientModal c={editC} onClose={() => setEditC(null)} />}
-          <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3"><span className="font-semibold">{t('Comptes clients', 'حسابات الزبائن')}</span><Btn v="soft" className="!px-2.5 !py-1 text-xs" onClick={() => setEditC({ id: null, name: '', phone: '', email: '', address: '', wilaya: '', commune: '', _new: true })}><Icon n="plus" s={13} />{t('Client', 'زبون')}</Btn></div>
+          <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3"><span className="font-semibold">{t('Comptes clients', 'حسابات الزبائن')}</span><div className="flex gap-1.5"><Btn v="soft" className="!px-2.5 !py-1 text-xs" onClick={() => exportClients(db)}><Icon n="download" s={13} />{t('Exporter', 'تصدير')}</Btn>{role === 'admin' && <Btn v="soft" className="!px-2.5 !py-1 text-xs" onClick={() => setImportingC(true)}><Icon n="upload" s={13} />{t('Importer', 'استيراد')}</Btn>}<Btn v="soft" className="!px-2.5 !py-1 text-xs" onClick={() => setEditC({ id: null, name: '', phone: '', email: '', address: '', wilaya: '', commune: '', _new: true })}><Icon n="plus" s={13} />{t('Client', 'زبون')}</Btn></div></div>
+          {importingC && <ClientImportModal onClose={() => setImportingC(false)} />}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>
