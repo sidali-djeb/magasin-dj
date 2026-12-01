@@ -3104,7 +3104,7 @@ function DateRange({ from, to, setFrom, setTo }) {
   );
 }
 function Receptions() {
-  const { db, t, money, lang } = useApp();
+  const { db, t, money, lang, act } = useApp();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const rows = db.receipts.filter(r => (!from || locDay(r.at) >= from) && (!to || locDay(r.at) <= to)).map(r => {
@@ -3125,7 +3125,7 @@ function Receptions() {
   };
   return (
     <div>
-      <PageTitle title={t('Bons de réception', 'سندات الاستلام')} sub={t('Un bon est créé à chaque réception de marchandise (onglet Achats → Réceptionner).', 'يُنشأ سند عند كل استلام للبضاعة (المشتريات ← استلام).')} />
+      <PageTitle title={t('Bons de réception', 'سندات الاستلام')} sub={t('Un bon est créé à chaque réception de marchandise (onglet Achats → Réceptionner).', 'يُنشأ سند عند كل استلام للبضاعة (المشتريات ← استلام).')} right={<Btn v="ghost" onClick={() => act(async () => {}, t('Liste actualisée', 'تم تحديث القائمة'))}>↻ {t('Actualiser', 'تحديث')}</Btn>} />
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} /><div className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold">{rows.length} {t('bon(s)', 'سند')} · {rows.reduce((a, r) => a + r.qty, 0)} {t('pièces', 'قطعة')} · {money(rows.reduce((a, r) => a + r.value, 0))}</div></div>
       <div className="grid gap-3 lg:grid-cols-2">
         {rows.map(r => (
@@ -3548,6 +3548,13 @@ function Shell({ session, lang, setLang }) {
   }, [session.user.id]);
 
   const reload = async () => { const d = await loadAll(role); setDb(d); return d; };
+  useEffect(() => {
+    if (role !== 'admin' && role !== 'vendeur') return undefined;
+    const go = () => { if (!document.hidden) reload().catch(() => {}); };
+    const id = setInterval(go, 60000);
+    document.addEventListener('visibilitychange', go);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', go); };
+  }, [role]);
   const act = async (fn, okMsg) => {
     setBusy(true);
     try { await fn(); await reload(); if (okMsg) toast(okMsg); return true; }
