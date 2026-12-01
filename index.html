@@ -148,7 +148,7 @@ const errText = (e, t) => {
 };
 
 /* PostgREST renvoie au maximum 1000 lignes par requête : on lit par pages pour ne rien perdre */
-const pageAll = async mk => { let out = []; for (let from = 0; ; from += 1000) { const r = (await must(mk().range(from, from + 999))) || []; out = out.concat(r); if (r.length < 1000) break; if (from > 50000) break; } return out; };
+const pageAll = async mk => { let out = []; for (let from = 0; ; from += 1000) { const r = (await must(mk().range(from, from + 999))) || []; out = out.concat(r); if (r.length < 1000) break; if (from >= 1000000) break; } return out; };
 async function loadAll(role) {
   const rows = async q => (await must(q)) || [];
   const prodQ = () => role === 'client' ? sb.from('storefront_products').select('*').order('name').order('id') : sb.from('products').select('*').eq('active', true).order('name').order('id');
