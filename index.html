@@ -1544,7 +1544,9 @@ function StockView({ readonly }) {
 
 /* ───────────────────────── Achat ───────────────────────── */
 function ReceiveModal({ po, onClose }) {
-  const { db, act, toast, t, pn, lang } = useApp();
+  const { db, act, toast, t, pn, lang, role, session } = useApp();
+  const cs = useCashier();
+  const meName = (session && session.user && ((session.user.user_metadata && session.user.user_metadata.full_name) || (session.user.email || '').split('@')[0])) || '';
   const [q, setQ] = useState(() => po.lines.map(l => l.qty - l.received));
   const staffList = [...(db.staff || [])].sort((a, b) => (a.role === 'vendeur' ? 0 : 1) - (b.role === 'vendeur' ? 0 : 1));
   const [receiver, setReceiver] = useState(() => (staffList.find(u => u.role === 'vendeur') || {}).name || '');
@@ -1552,7 +1554,9 @@ function ReceiveModal({ po, onClose }) {
     const items = po.lines.map((l, i) => ({ item_id: l.id, qty: Math.min(l.qty - l.received, Math.max(0, Math.floor(Number(q[i]) || 0))) })).filter(x => x.qty > 0);
     if (!items.length) { toast(t('Aucune quantité à réceptionner', 'لا توجد كمية للاستلام'), 'err'); return; }
     const added = items.reduce((a, x) => a + x.qty, 0);
-    const done = await act(() => must(sb.rpc('receive_purchase', { p_po_id: po.id, p_items: items, p_receiver: receiver || null })), t(`${added} unité(s) ajoutée(s) au stock`, `تمت إضافة ${added} وحدة إلى المخزون`));
+    if (role !== 'admin' && cs.needCashier()) return;
+    const who = role === 'admin' ? receiver : (cs.cashierName || meName);
+    const done = await act(() => must(sb.rpc('receive_purchase', { p_po_id: po.id, p_items: items, p_receiver: who || null })), t(`${added} unité(s) ajoutée(s) au stock`, `تمت إضافة ${added} وحدة إلى المخزون`));
     if (done) onClose();
   };
   return (
@@ -1568,7 +1572,9 @@ function ReceiveModal({ po, onClose }) {
           );
         })}
       </div>
+      {role === 'admin' ? (
       <div className="mt-3"><Field label={t('Reçu par (vendeur)', 'استلم من طرف (البائع)')}><Select value={receiver} onChange={e => setReceiver(e.target.value)}><option value="">—</option>{staffList.map(u => <option key={u.id} value={u.name}>{u.name} · {u.role === 'admin' ? 'Admin' : t('Vendeur', 'بائع')}</option>)}</Select></Field></div>
+      ) : (cs.myCash.length ? <div className="mt-3"><div className="mb-1 text-xs text-zinc-500">{t('Reçu par', 'استلم من طرف')}</div><CashierBar cs={cs} /></div> : <div className="mt-3 text-sm text-zinc-600">{t('Reçu par', 'استلم من طرف')} : <b>{meName}</b></div>)}
       <div className="mt-5 flex justify-end gap-2"><Btn v="ghost" onClick={onClose}>{t('Annuler', 'إلغاء')}</Btn><Btn v="accent" onClick={confirm}><Icon n="check" s={15} />{t('Valider la réception', 'تأكيد الاستلام')}</Btn></div>
     </Modal>
   );
@@ -1624,7 +1630,7 @@ function PickItemsModal({ onAdd, onClose }) {
   );
 }
 function Achats() {
-  const { db, act, t, pn, money, toast, lang, role } = useApp();
+  const { db, act, t, pn, money, toast, lang, role, perms } = useApp();
   const ro = role !== 'admin';
   const [supId, setSupId] = useState(db.suppliers[0]?.id || '');
   const [expected, setExpected] = useState(addDays(5));
@@ -1731,7 +1737,7 @@ function Achats() {
                       <Btn v="ghost" className="me-1 !px-2.5 !py-1 text-xs" onClick={() => mailPO(po.supplierId, po.ref, po.expected, po.lines)}><Icon n="send" s={13} />Email</Btn>
                       {po.status === 'Brouillon' && <Btn v="soft" onClick={() => send(po.id)}><Icon n="send" s={13} />{t('Envoyer', 'إرسال')}</Btn>}
                       {['Envoyée', 'Confirmée', 'Expédiée', 'Reçue partiellement'].includes(po.status) && <Btn v="accent" onClick={() => setRecv(po)}><Icon n="check" s={13} />{t('Réceptionner', 'استلام')}</Btn>}
-                    </>}</td>
+                    </>}{ro && can(role, perms, 'recep') && ['Envoyée', 'Confirmée', 'Expédiée', 'Reçue partiellement'].includes(po.status) && <Btn v="accent" onClick={() => setRecv(po)}><Icon n="check" s={13} />{t('Réceptionner', 'استلام')}</Btn>}</td>
                   </tr>
                 );
               })}
