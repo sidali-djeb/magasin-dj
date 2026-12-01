@@ -202,7 +202,7 @@ async function loadAll(role) {
     receipts,
     colors: colorRows.map(c => ({ id: c.id, name: c.name, hex: c.hex.toLowerCase() })),
     expTypes: expTypeRows.map(x => ({ id: x.id, name: x.name })),
-    expenses: exps.map(e => ({ id: e.id, label: e.label, amount: Number(e.amount), at: e.created_at, by: e.by_name || '' })),
+    expenses: exps.map(e => ({ id: e.id, label: e.label, amount: Number(e.amount), at: e.created_at, by: e.by_name || '', byUser: e.by_user || null, cashierId: e.cashier_id || null })),
     staff: staff.filter(u => u.role === 'admin' || u.role === 'vendeur').map(u => ({ id: u.id, name: staffName[u.id], role: u.role })),
     retQty,
     cashiers: cashRows.map(c => ({ id: c.id, parentId: c.parent_id, name: c.name, active: c.active })),
@@ -2227,11 +2227,8 @@ function POS() {
   const { db, t, pn, money, lang, quote, checkout, doExchange, role, toast, userId } = useApp();
   const canPrice = role === 'admin';
   const [exch, setExch] = useState(false);
-  const myCash = db.cashiers.filter(c => c.active && (role === 'admin' || c.parentId === userId));
-  const [cashierSel, setCashierSel] = useState(() => { try { return sessionStorage.getItem('mg_cashier') || ''; } catch (e) { return ''; } });
-  const cashier = myCash.some(c => c.id === cashierSel) ? cashierSel : '';
-  const pickCashier = id => { setCashierSel(id); try { sessionStorage.setItem('mg_cashier', id); } catch (e) {} };
-  const needCashier = () => { if (role !== 'admin' && myCash.length && !cashier) { toast(t('Choisissez le vendeur (Vendu par) avant de valider', 'اختر البائع قبل التأكيد'), 'err'); return true; } return false; };
+  const cs = useCashier();
+  const { cashier, needCashier } = cs;
   const [exSaleId, setExSaleId] = useState('');
   const [exRet, setExRet] = useState({});
   const [fs, toggleFs] = useFullscreen();
@@ -2300,13 +2297,7 @@ function POS() {
       {newClient && <AddClientModal onClose={() => setNewClient(false)} onCreated={id => { setClientId(id); setUsePts(0); }} />}
       <div className="xl:col-span-3">
         <PageTitle title={t('Vente · Caisse', 'البيع · الصندوق')} sub={t('Encaissement rapide, stock déduit automatiquement', 'تسجيل سريع، والمخزون يُخصم تلقائياً')} right={<Btn v="ghost" onClick={toggleFs}><Icon n="globe" s={15} />{fs ? t('Quitter le plein écran', 'إنهاء ملء الشاشة') : t('Plein écran', 'ملء الشاشة')}</Btn>} />
-        {myCash.length > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-3 py-2">
-            <span className="text-sm font-semibold">{t('Vendu par', 'البائع')} :</span>
-            {role === 'admin' && <button type="button" onClick={() => pickCashier('')} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${!cashier ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'}`}>{t('Moi (admin)', 'أنا (المدير)')}</button>}
-            {myCash.map(c => <button key={c.id} type="button" onClick={() => pickCashier(c.id)} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${cashier === c.id ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>{c.name}</button>)}
-          </div>
-        )}
+        <CashierBar cs={cs} />
         {me && <div className="mb-3 flex items-center justify-between rounded-2xl bg-violet-50 px-4 py-2.5 text-sm"><span className="font-semibold text-violet-900">★ {fmtNum(me.pts)} {t('points', 'نقطة')}</span><span className="tabular text-xs text-violet-700">{t('Ce mois', 'هذا الشهر')} : {fmtNum(me.monthPts)} pts · {money(me.monthTotal)}</span></div>}
         <form onSubmit={e => { e.preventDefault(); if (scanCode(scanTxt).ok) setScanTxt(''); }} className="mb-3 flex gap-2">
           <div className="relative flex-1"><Icon n="barcode" s={15} className="absolute start-3 top-2.5 text-zinc-400" /><Input value={scanTxt} onChange={e => setScanTxt(e.target.value)} placeholder={t('Code-barres (douchette) + Entrée', 'الباركود (قارئ) + Enter')} className="ps-9 font-mono" dir="ltr" /></div>
@@ -2386,6 +2377,27 @@ function POS() {
           ? <Btn v="accent" className="mt-3 w-full py-3" disabled={!exOk} onClick={finishEx}><Icon n="check" s={16} />{t('Valider l’échange', 'تأكيد الاستبدال')} · {money(Math.max(0, exDiff))}</Btn>
           : <Btn v="accent" className="mt-3 w-full py-3" disabled={!cart.length} onClick={finish}><Icon n="check" s={16} />{t('Encaisser', 'تسجيل الدفع')} · {money(qt.total)}</Btn>}
       </Card>
+    </div>
+  );
+}
+function useCashier() {
+  const { db, role, userId, t, toast } = useApp();
+  const myCash = db.cashiers.filter(c => c.active && (role === 'admin' || c.parentId === userId));
+  const [sel, setSel] = useState(() => { try { return sessionStorage.getItem('mg_cashier') || ''; } catch (e) { return ''; } });
+  const cashier = myCash.some(c => c.id === sel) ? sel : '';
+  const pickCashier = id => { setSel(id); try { sessionStorage.setItem('mg_cashier', id); } catch (e) {} };
+  const needCashier = () => { if (role !== 'admin' && myCash.length && !cashier) { toast(t('Choisissez le vendeur (Vendu par) avant de valider', 'اختر البائع قبل التأكيد'), 'err'); return true; } return false; };
+  const cashierName = (myCash.find(c => c.id === cashier) || {}).name || '';
+  return { myCash, cashier, cashierName, pickCashier, needCashier };
+}
+function CashierBar({ cs }) {
+  const { role, t } = useApp();
+  if (!cs.myCash.length) return null;
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-3 py-2">
+      <span className="text-sm font-semibold">{t('Vendu par', 'البائع')} :</span>
+      {role === 'admin' && <button type="button" onClick={() => cs.pickCashier('')} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${!cs.cashier ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'}`}>{t('Moi (admin)', 'أنا (المدير)')}</button>}
+      {cs.myCash.map(c => <button key={c.id} type="button" onClick={() => cs.pickCashier(c.id)} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${cs.cashier === c.id ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>{c.name}</button>)}
     </div>
   );
 }
@@ -2761,8 +2773,8 @@ function Vendeurs() {
   const accounts = users.filter(u => u.role === 'vendeur').map(u => ({ id: u.id, name: u.full_name || (u.email || '').split('@')[0], email: u.email, u }));
   const parentName = id => (accounts.find(a => a.id === id) || {}).name || '—';
   const stat = pred => { const mine = db.sales.filter(s => pred(s) && inR(s.date)); const total = mine.reduce((a, x) => a + x.total, 0); return { n: mine.filter(x => !x.exchangeOf).length, ex: mine.filter(x => x.exchangeOf).length, total, pts: Math.floor(total / POINTS_PER_DA) }; };
-  const kids = db.cashiers.map(c => ({ ...c, ...stat(s => s.cashierId === c.id) })).sort((a, b) => b.total - a.total);
-  const accs = accounts.map(a => ({ ...a, ...stat(s => s.sellerId === a.id), ch: (db.expenses || []).filter(e => e.by === a.name && inR(locDay(e.at))).reduce((x, e) => x + e.amount, 0) }));
+  const kids = db.cashiers.map(c => ({ ...c, ...stat(s => s.cashierId === c.id), ch: (db.expenses || []).filter(e => e.cashierId === c.id && inR(locDay(e.at))).reduce((x, e) => x + e.amount, 0) })).sort((a, b) => b.total - a.total);
+  const accs = accounts.map(a => ({ ...a, ...stat(s => s.sellerId === a.id), ch: (db.expenses || []).filter(e => e.byUser === a.id && inR(locDay(e.at))).reduce((x, e) => x + e.amount, 0) }));
   const allK = kids.reduce((x, r) => x + r.total, 0) || 0;
   const list = sel ? db.sales.filter(s => matchSeller(s, sel) && inR(s.date)) : [];
   const selName = sel ? (sel.startsWith('c:') ? (kids.find(k => k.id === sel.slice(2)) || {}).name : (accs.find(a => a.id === sel.slice(2)) || {}).name) : '';
@@ -2781,7 +2793,7 @@ function Vendeurs() {
         <div className="w-56"><Field label={t('Vendeur', 'البائع')}><SellerSelect value={sel} onChange={setSel} /></Field></div>
       </div>
       <Card className="mb-4 overflow-hidden"><div className="border-b border-zinc-100 px-4 py-3 text-sm font-semibold">{t('Vendeurs (enfants)', 'البائعون (الفروع)')}</div><div className="overflow-x-auto"><table className="w-full text-sm">
-        <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>{[t('Vendeur', 'البائع'), t('Compte parent', 'الحساب الرئيسي'), t('Ventes', 'المبيعات'), t('Échanges', 'الاستبدالات'), t('Chiffre', 'رقم المعاملات'), t('Part', 'الحصة'), t('Points', 'النقاط'), ''].map((h, i) => <th key={i} className="px-4 py-2.5 text-start font-semibold">{h}</th>)}</tr></thead>
+        <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>{[t('Vendeur', 'البائع'), t('Compte parent', 'الحساب الرئيسي'), t('Ventes', 'المبيعات'), t('Échanges', 'الاستبدالات'), t('Chiffre', 'رقم المعاملات'), t('Part', 'الحصة'), t('Charges saisies', 'المصاريف المسجلة'), t('Points', 'النقاط'), ''].map((h, i) => <th key={i} className="px-4 py-2.5 text-start font-semibold">{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-zinc-100">{kids.map(r => (
           <tr key={r.id} onClick={() => setSel(sel === 'c:' + r.id ? '' : 'c:' + r.id)} className={`cursor-pointer hover:bg-zinc-50 ${sel === 'c:' + r.id ? 'bg-zinc-100' : ''} ${r.active ? '' : 'opacity-50'}`}>
             <td className="px-4 py-3 font-medium">{r.name}{!r.active && <Badge tone="zinc">{t('inactif', 'معطل')}</Badge>}</td>
@@ -2789,10 +2801,10 @@ function Vendeurs() {
             <td className="tabular px-4 py-3">{r.n}</td><td className="tabular px-4 py-3">{r.ex}</td>
             <td className="tabular px-4 py-3 font-semibold">{money(r.total)}</td>
             <td className="tabular px-4 py-3 text-zinc-500">{allK ? Math.round(r.total * 100 / allK) : 0}%</td>
-            <td className="tabular px-4 py-3">{fmtNum(r.pts)}</td>
+            <td className="tabular px-4 py-3">{money(r.ch)}</td><td className="tabular px-4 py-3">{fmtNum(r.pts)}</td>
             <td className="px-4 py-3" onClick={e => e.stopPropagation()}><div className="flex flex-wrap gap-1.5"><Btn v="soft" className="!px-3 !py-1 text-xs" onClick={() => setCashM(r)}><Icon n="edit" s={13} />{t('Modifier', 'تعديل')}</Btn>{r.active ? <Btn v="soft" className="!px-3 !py-1 text-xs !text-rose-600" onClick={() => delKid(r)}><Icon n="trash" s={13} />{t('Supprimer', 'حذف')}</Btn> : <Btn v="soft" className="!px-3 !py-1 text-xs" onClick={() => reactivate(r)}>{t('Réactiver', 'تفعيل')}</Btn>}</div></td>
           </tr>))}
-          {kids.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-zinc-500">{t('Aucun vendeur. Cliquez sur « Ajouter un vendeur ».', 'لا يوجد بائعون. انقر «إضافة بائع».')}</td></tr>}</tbody></table></div></Card>
+          {kids.length === 0 && <tr><td colSpan={9} className="p-8 text-center text-zinc-500">{t('Aucun vendeur. Cliquez sur « Ajouter un vendeur ».', 'لا يوجد بائعون. انقر «إضافة بائع».')}</td></tr>}</tbody></table></div></Card>
       <Card className="mb-4 overflow-hidden"><div className="border-b border-zinc-100 px-4 py-3 text-sm font-semibold">{t('Comptes parents (connexion)', 'الحسابات الرئيسية (تسجيل الدخول)')}</div><div className="overflow-x-auto"><table className="w-full text-sm">
         <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>{[t('Compte', 'الحساب'), t('Ventes', 'المبيعات'), t('Chiffre', 'رقم المعاملات'), t('Charges saisies', 'المصاريف المسجلة'), ''].map((h, i) => <th key={i} className="px-4 py-2.5 text-start font-semibold">{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-zinc-100">{accs.map(r => (
@@ -3315,6 +3327,8 @@ const STOCKV_TABS = [
 ];
 function Charges() {
   const { db, act, t, money, role, session, toast } = useApp();
+  const cs = useCashier();
+  const [fWho, setFWho] = useState('');
   const [chk, setChk] = useState({});
   const [amts, setAmts] = useState({});
   const [notes, setNotes] = useState({});
@@ -3323,13 +3337,14 @@ function Charges() {
   const [to, setTo] = useState(today());
   const fmtDT = iso => { const d = new Date(iso); return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
   const day = iso => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-  const rows = db.expenses.filter(e => (!from || day(e.at) >= from) && (!to || day(e.at) <= to));
+  const rows = db.expenses.filter(e => (!from || day(e.at) >= from) && (!to || day(e.at) <= to) && (!fWho || (fWho.startsWith('c:') ? e.cashierId === fWho.slice(2) : e.byUser === fWho.slice(2))));
   const total = rows.reduce((a, e) => a + e.amount, 0);
   const picked = db.expTypes.filter(x => chk[x.id]);
   const valid = picked.length > 0 && picked.every(x => Number(amts[x.id]) > 0);
   const who = () => (session && session.user && (session.user.user_metadata && session.user.user_metadata.full_name || (session.user.email || '').split('@')[0])) || '';
   const add = async () => {
-    const batch = picked.map(x => ({ label: x.name + (notes[x.id] && notes[x.id].trim() ? ' — ' + notes[x.id].trim() : ''), amount: Number(amts[x.id]), by_name: who() }));
+    if (cs.needCashier()) return;
+    const batch = picked.map(x => ({ label: x.name + (notes[x.id] && notes[x.id].trim() ? ' — ' + notes[x.id].trim() : ''), amount: Number(amts[x.id]), by_name: cs.cashierName || who(), cashier_id: cs.cashier || null }));
     const ok = await act(async () => { await must(sb.from('expenses').insert(batch)); }, t(`${batch.length} charge(s) enregistrée(s)`, `تم تسجيل ${batch.length} مصروف`));
     if (ok) { setChk({}); setAmts({}); setNotes({}); }
   };
@@ -3345,6 +3360,7 @@ function Charges() {
   return (
     <div>
       <PageTitle title={t('Charges', 'المصاريف')} sub={t('Ce que le magasin a acheté, en dinars', 'ما اشتراه المحل بالدينار')} right={<Btn v="ghost" onClick={print}><Icon n="receipt" s={14} />{t('Imprimer', 'طباعة')}</Btn>} />
+      <CashierBar cs={cs} />
       <Card className="mb-4 p-5">
         <div className="mb-2 text-sm font-semibold">{t('Cochez ce que vous avez acheté', 'حدد ما اشتريته')}</div>
         <div className="flex flex-wrap gap-2">
@@ -3372,6 +3388,7 @@ function Charges() {
         <button className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs" onClick={() => { setFrom(today()); setTo(today()); }}>{t('Aujourd’hui', 'اليوم')}</button>
         <button className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs" onClick={() => { setFrom(today().slice(0, 8) + '01'); setTo(today()); }}>{t('Ce mois', 'هذا الشهر')}</button>
         <button className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs" onClick={() => { setFrom(''); setTo(''); }}>{t('Tout', 'الكل')}</button>
+        {role === 'admin' && <div className="w-48"><SellerSelect value={fWho} onChange={setFWho} /></div>}
         <div className="ms-auto rounded-full bg-rose-50 px-4 py-1.5 font-semibold text-rose-700 tabular">{t('Total', 'المجموع')} : {money(total)}</div>
       </div>
       <Card className="overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm">
