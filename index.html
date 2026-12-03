@@ -2230,7 +2230,7 @@ function ExchangePanel({ saleId, setSaleId, ret, setRet }) {
     </div>);
 }
 function POS() {
-  const { db, t, pn, money, lang, quote, checkout, doExchange, role, toast, userId } = useApp();
+  const { db, t, pn, money, lang, quote, checkout, doExchange, role, toast, userId, busy } = useApp();
   const canPrice = role === 'admin' || role === 'vendeur';
   const [exch, setExch] = useState(false);
   const cs = useCashier();
@@ -2380,8 +2380,8 @@ function POS() {
           {[['especes', t('Espèces', 'نقداً'), 'wallet'], ['tpe', 'TPE', 'receipt']].map(([k, l, ic]) => <button key={k} type="button" onClick={() => setPay(k)} className={`flex items-center justify-center gap-2 rounded-2xl border-2 py-2.5 text-sm font-bold transition ${pay === k ? 'border-[var(--ink)] bg-[var(--ink)] text-white' : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'}`}><Icon n={ic} s={15} />{l}</button>)}
         </div>
         {exch
-          ? <Btn v="accent" className="mt-3 w-full py-3" disabled={!exOk} onClick={finishEx}><Icon n="check" s={16} />{t('Valider l’échange', 'تأكيد الاستبدال')} · {money(Math.max(0, exDiff))}</Btn>
-          : <Btn v="accent" className="mt-3 w-full py-3" disabled={!cart.length} onClick={finish}><Icon n="check" s={16} />{t('Encaisser', 'تسجيل الدفع')} · {money(qt.total)}</Btn>}
+          ? <Btn v="accent" className="mt-3 w-full py-3" disabled={!exOk || busy} onClick={finishEx}><Icon n="check" s={16} />{t('Valider l’échange', 'تأكيد الاستبدال')} · {money(Math.max(0, exDiff))}</Btn>
+          : <Btn v="accent" className="mt-3 w-full py-3" disabled={!cart.length || busy} onClick={finish}><Icon n="check" s={16} />{t('Encaisser', 'تسجيل الدفع')} · {money(qt.total)}</Btn>}
       </Card>
     </div>
   );
@@ -3526,6 +3526,7 @@ function Shell({ session, lang, setLang }) {
   const [clientSel, setClientId] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [busy, setBusy] = useState(false);
+  const payLock = useRef(false);
 
   const t = (fr, ar) => lang === 'ar' ? ar : fr;
   const pn = p => lang === 'ar' ? p.ar : p.name;
@@ -3573,6 +3574,8 @@ function Shell({ session, lang, setLang }) {
     if (!q.lines.length) { toast(t('Panier vide', 'السلة فارغة'), 'err'); return null; }
     if (q.stockErr) { toast(t(`Stock insuffisant : ${q.stockErr.name}`, `مخزون غير كافٍ: ${q.stockErr.ar}`), 'err'); return null; }
     if (q.error) { toast(q.error, 'err'); return null; }
+    if (payLock.current) return null;
+    payLock.current = true;
     setBusy(true);
     try {
       const row = await must(sb.rpc('create_sale', { p_channel: args.channel === 'Web' ? 'web' : 'pos', p_client_id: args.clientId || null, p_items: q.lines.map(l => ({ variant_id: l.vid, qty: l.qty, unit_price: l.price })), p_voucher_code: args.code ? args.code.trim() : null, p_points_used: q.pointsUsed, ...(args.channel === 'Web' ? {} : { p_payment: args.pay === 'tpe' ? 'tpe' : 'especes', p_cashier: args.cashier || null }) }));
@@ -3582,13 +3585,15 @@ function Shell({ session, lang, setLang }) {
       if (sale) setReceipt(sale);
       return sale || row;
     } catch (e) { toast(errText(e, t), 'err'); return null; }
-    finally { setBusy(false); }
+    finally { payLock.current = false; setBusy(false); }
   };
   const doExchange = async ({ saleId, returns, cart, pay, cashier }) => {
     const q = quoteSale(db, { cart, clientId: null, code: '', usePts: 0 }, t);
     if (!returns.length) { toast(t('Choisissez au moins un article repris', 'اختر قطعة مرجعة واحدة على الأقل'), 'err'); return null; }
     if (!q.lines.length) { toast(t('Ajoutez au moins un nouvel article', 'أضف قطعة جديدة واحدة على الأقل'), 'err'); return null; }
     if (q.stockErr) { toast(t(`Stock insuffisant : ${q.stockErr.name}`, `مخزون غير كافٍ: ${q.stockErr.ar}`), 'err'); return null; }
+    if (payLock.current) return null;
+    payLock.current = true;
     setBusy(true);
     try {
       const row = await must(sb.rpc('create_exchange', { p_sale_id: saleId, p_returns: returns, p_items: q.lines.map(l => ({ variant_id: l.vid, qty: l.qty, unit_price: l.price })), p_payment: pay === 'tpe' ? 'tpe' : 'especes', p_cashier: cashier || null }));
@@ -3598,7 +3603,7 @@ function Shell({ session, lang, setLang }) {
       if (sale) setReceipt(sale);
       return sale || row;
     } catch (e) { toast(errText(e, t), 'err'); return null; }
-    finally { setBusy(false); }
+    finally { payLock.current = false; setBusy(false); }
   };
   const logout = async () => {
     try { await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
