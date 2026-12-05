@@ -137,10 +137,21 @@ const ERR = {
   NOTHING_TO_RESTOCK: ['Rien à réassortir', 'لا شيء لإعادة تخزينه'],
   RETURN_QTY: ['Quantité reprise supérieure à ce qui a été vendu (ou déjà échangé)', 'الكمية المرجعة أكبر من المباعة (أو سبق استبدالها)'],
   EXCHANGE_NEGATIVE: ['Pas de remboursement : les nouveaux articles doivent valoir au moins autant que ceux repris', 'لا يوجد استرجاع للمال: يجب أن تساوي القطع الجديدة قيمة المرجعة على الأقل'],
+  NOT_CONFIGURED: ['Yalidine n’est pas connecté : entrez vos clés dans « Réglages Yalidine »', 'ياليدين غير متصل: أدخل المفاتيح في الإعدادات'],
+  YALIDINE_AUTH: ['Yalidine refuse vos clés (API ID / Token). Vérifiez-les dans « Réglages Yalidine ».', 'ياليدين رفض المفاتيح'],
+  YALIDINE_RATE_LIMIT: ['Trop de requêtes vers Yalidine : réessayez dans une minute', 'طلبات كثيرة: أعد المحاولة بعد دقيقة'],
+  FROM_WILAYA_MISSING: ['Indiquez la wilaya de départ dans « Réglages Yalidine »', 'حدد ولاية الإرسال في الإعدادات'],
+  STOPDESK_REQUIRED: ['Choisissez le bureau Stop Desk', 'اختر مكتب الاستلام'],
+  NAME_REQUIRED: ['Nom du client requis', 'اسم الزبون مطلوب'], PHONE_INVALID: ['Téléphone invalide (ex. 0555123456)', 'رقم هاتف غير صالح'],
+  DEST_REQUIRED: ['Wilaya et commune requises', 'الولاية والبلدية مطلوبتان'], AMOUNT_LIMIT: ['Montant : 0 à 150 000 DA', 'المبلغ: من 0 إلى 150000'],
+  ALREADY_SENT: ['Ce colis est déjà envoyé à Yalidine', 'الطرد أُرسل بالفعل'], ALREADY_DELIVERED: ['Colis déjà livré : annulation impossible', 'الطرد مسلّم'],
+  BAD_STATUS: ['Statut invalide', 'حالة غير صالحة'],
+  NOT_RETURNED: ['Ce colis n’est pas marqué « Retourné »', 'الطرد غير مرتجع'], ALREADY_RESTOCKED: ['Déjà remis en stock', 'أُعيد للمخزون من قبل'], NO_SALE: ['Aucune vente liée à ce colis : rien à remettre en stock', 'لا يوجد بيع مرتبط'],
   NO_RETURN: ['Choisissez au moins un article repris', 'اختر قطعة مرجعة واحدة على الأقل'],
 };
 const errText = (e, t) => {
   const m = String((e && (e.message || e.details)) || e);
+  if (/^(YALIDINE_ERROR|CANNOT_CANCEL_REMOTE)/.test(m)) return 'Yalidine : ' + m.replace(/^[A-Z_]+:\s*/, '');
   const k = Object.keys(ERR).find(x => m.includes(x));
   if (k) return t(ERR[k][0], ERR[k][1]);
   if (/duplicate key|unique constraint/i.test(m)) return t('Un SKU (ou une combinaison couleur/taille) est déjà utilisé par une autre variante ou un autre produit. Changez le SKU.', 'الرمز (SKU) مستخدم بالفعل في متغير أو منتج آخر. غيّر الرمز.');
@@ -2926,6 +2937,7 @@ const NAV = {
     { k: 'stock', fr: 'Gestion de stock', ar: 'إدارة المخزون', ic: 'box' },
     { k: 'fid', fr: 'Système de fidélité', ar: 'نظام الولاء', ic: 'star' },
     { k: 'bons', fr: "Bons d'achat", ar: 'قسائم الشراء', ic: 'gift' },
+    { k: 'livraison', fr: 'Livraison', ar: 'التوصيل', ic: 'truck' },
     { k: 'vendeurs', fr: 'Vendeurs', ar: 'البائعون', ic: 'users' },
     { k: 'users', fr: 'Utilisateurs', ar: 'المستخدمون', ic: 'user' },
   ],
@@ -3504,6 +3516,386 @@ const COMPTOIR_TABS = [
   { k: 'journal', fr: 'Journal de vente', ar: 'سجل المبيعات', ic: 'receipt', C: Ventes },
   { k: 'charges', fr: 'Charges', ar: 'المصاريف', ic: 'wallet', C: Charges },
 ];
+/* ───────────────────────── Livraison (Yalidine) ───────────────────────── */
+const PRE_ST = ['draft', 'new', 'callback', 'confirmed'];
+const SHIP_ST = {
+  new: { fr: 'Nouvelle', ar: 'جديدة', tone: 'blue' },
+  callback: { fr: 'À rappeler', ar: 'للاتصال لاحقاً', tone: 'amber' },
+  confirmed: { fr: 'Confirmée', ar: 'مؤكدة', tone: 'green' },
+  draft: { fr: 'Brouillon', ar: 'مسودة', tone: 'zinc' },
+  preparation: { fr: 'En préparation', ar: 'قيد التحضير', tone: 'amber' },
+  transit: { fr: 'En transit', ar: 'في الطريق', tone: 'blue' },
+  out_for_delivery: { fr: 'Sorti en livraison', ar: 'خرج للتوصيل', tone: 'violet' },
+  delivered: { fr: 'Livré', ar: 'تم التسليم', tone: 'green' },
+  failed: { fr: 'Échec / alerte', ar: 'فشل / تنبيه', tone: 'red' },
+  returned: { fr: 'Retourné', ar: 'مرتجع', tone: 'red' },
+  cancelled: { fr: 'Annulé', ar: 'ملغى', tone: 'zinc' },
+};
+const nz = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const livCall = async (action, body = {}) => {
+  const { data } = await sb.auth.getSession();
+  const tok = data && data.session ? data.session.access_token : '';
+  const r = await fetch(`${SUPABASE_URL}/functions/v1/livraison`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok, apikey: SUPABASE_KEY }, body: JSON.stringify({ action, ...body }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || 'SERVER_ERROR');
+  return j;
+};
+let GEO = null;
+const loadGeo = async () => {
+  if (GEO) return GEO;
+  const [w, c, ce, fe] = await Promise.all([
+    pageAll(() => sb.from('dz_wilayas').select('*').order('id')),
+    pageAll(() => sb.from('dz_communes').select('*').order('id')),
+    pageAll(() => sb.from('dz_centers').select('*').order('center_id')),
+    pageAll(() => sb.from('dz_fees').select('*').order('to_wilaya_id')),
+  ]);
+  GEO = { wilayas: w, communes: c, centers: ce, fees: Object.fromEntries(fe.map(x => [x.to_wilaya_id, x])), feeRows: fe };
+  return GEO;
+};
+const feeOf = (geo, wid, cid, desk) => {
+  const f = geo && geo.fees[wid]; const pc = f && f.per_commune && f.per_commune[cid];
+  const v = pc ? (desk ? pc.express_desk : pc.express_home) : null;
+  return v === null || v === undefined || v === '' ? null : Number(v);
+};
+const fmtShipDT = iso => iso ? new Date(iso).toLocaleDateString('fr-FR') + ' ' + new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—';
+
+function ShipForm({ geo, ships, edit, onClose, onDone }) {
+  const { db, t, money, toast, lang } = useApp();
+  const blank = { sale_id: '', firstname: '', familyname: '', phone: '', phone2: '', wilaya_id: '', commune_id: '', address: '', desk: false, stopdesk_id: '', product_list: '', price: '', declared: '', weight: '1', length: '10', width: '10', height: '10', free: false, insurance: false, exchange: false, collect: '', note: '' };
+  const initial = () => {
+    if (!edit) return blank;
+    const w = geo.wilayas.find(x => x.id === edit.wilaya_id) || geo.wilayas.find(x => nz(x.name) === nz(edit.wilaya_name));
+    const cm = w ? geo.communes.find(x => x.wilaya_id === w.id && nz(x.name) === nz(edit.commune_name)) : null;
+    return { ...blank, sale_id: edit.sale_id || '', firstname: edit.firstname || '', familyname: edit.familyname || '', phone: edit.phone || '', phone2: edit.phone2 || '', wilaya_id: w ? String(w.id) : '', commune_id: cm ? String(cm.id) : '', address: edit.address || '', desk: !!edit.is_stopdesk, stopdesk_id: edit.stopdesk_id ? String(edit.stopdesk_id) : '', product_list: edit.product_list || '', price: String(Math.round(Number(edit.price) || 0)), declared: String(Math.round(Number(edit.declared_value) || 0)), weight: String(edit.weight || 1), length: String(edit.length || 10), width: String(edit.width || 10), height: String(edit.height || 10), free: !!edit.freeshipping, insurance: !!edit.do_insurance, exchange: !!edit.has_exchange, collect: edit.product_to_collect || '', note: edit.note || '' };
+  };
+  const [f, setF] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const set = p => setF(x => ({ ...x, ...p }));
+  const used = new Set(ships.filter(x => x.sale_id && x.status !== 'cancelled').map(x => x.sale_id));
+  const sales = db.sales.filter(s => !used.has(s.id)).slice(0, 150);
+  const pickSale = id => {
+    const s = db.sales.find(x => x.id === id);
+    if (!s) { set({ sale_id: '' }); return; }
+    const c = db.clients.find(x => x.id === s.clientId);
+    const parts = c ? c.name.trim().split(/\s+/) : [];
+    const w = c && c.wilaya ? geo.wilayas.find(x => nz(x.name) === nz(c.wilaya)) : null;
+    const cm = w && c.commune ? geo.communes.find(x => x.wilaya_id === w.id && nz(x.name) === nz(c.commune)) : null;
+    set({ sale_id: id, firstname: parts[0] || '', familyname: parts.slice(1).join(' '), phone: c ? c.phone : '', address: c ? c.address : '', wilaya_id: w ? String(w.id) : '', commune_id: cm ? String(cm.id) : '', desk: false, stopdesk_id: '', product_list: s.lines.map(l => `${l.qty}x ${l.name}`).join(', ').slice(0, 150), price: String(Math.round(s.total)), declared: String(Math.round(s.total)) });
+  };
+  const wid = Number(f.wilaya_id) || 0, cid = Number(f.commune_id) || 0;
+  const communes = geo.communes.filter(x => x.wilaya_id === wid && x.is_deliverable !== false);
+  const commune = geo.communes.find(x => x.id === cid);
+  const centers = geo.centers.filter(x => cid && x.commune_id === cid).concat(geo.centers.filter(x => wid && x.wilaya_id === wid && x.commune_id !== cid));
+  const fee = feeOf(geo, wid, cid, f.desk);
+  const price = Math.round(Number(f.price) || 0);
+  const send = async doSend => {
+    const ph = String(f.phone).replace(/\D/g, '');
+    if (!f.firstname.trim()) return toast(t('Nom du client requis', 'اسم الزبون مطلوب'), 'err');
+    if (!/^0[5-7]\d{8}$/.test(ph) && !/^0\d{8}$/.test(ph)) return toast(t('Téléphone invalide (ex. 0555123456)', 'رقم هاتف غير صالح'), 'err');
+    if (!wid || !commune) return toast(t('Choisissez la wilaya et la commune', 'اختر الولاية والبلدية'), 'err');
+    if (f.desk && !f.stopdesk_id) return toast(t('Choisissez le bureau Stop Desk', 'اختر مكتب الاستلام'), 'err');
+    if (price < 0 || price > 150000) return toast(t('Montant à encaisser : 0 à 150 000 DA', 'المبلغ: من 0 إلى 150000 دج'), 'err');
+    const w = geo.wilayas.find(x => x.id === wid);
+    const desk = f.desk ? centers.find(x => String(x.center_id) === String(f.stopdesk_id)) : null;
+    setBusy(true);
+    try {
+      const shipBody = {
+        sale_id: f.sale_id || null, firstname: f.firstname, familyname: f.familyname, phone: ph, phone2: f.phone2, wilaya_id: wid, wilaya_name: w.name, commune_name: commune.name, address: f.address,
+        is_stopdesk: f.desk, stopdesk_id: desk ? desk.center_id : null, stopdesk_name: desk ? desk.name : null, product_list: f.product_list, price, declared_value: Math.round(Number(f.declared) || price), delivery_fee: fee,
+        freeshipping: f.free, do_insurance: f.insurance, has_exchange: f.exchange, product_to_collect: f.collect, weight: Number(f.weight) || 1, length: Number(f.length) || 10, width: Number(f.width) || 10, height: Number(f.height) || 10, note: f.note, send: doSend };
+      const r = edit ? await livCall('update_shipment', { id: edit.id, shipment: shipBody, send: doSend, confirm: true }) : await livCall('create_shipment', { shipment: shipBody });
+      if (r.sent) toast(t(`Colis envoyé à Yalidine · suivi ${r.tracking}`, `تم إرسال الطرد · التتبع ${r.tracking}`));
+      else if (r.error) toast(t('Commande enregistrée, mais Yalidine a refusé : ', 'حُفظت الطلبية لكن ياليدين رفض: ') + errText(new Error(r.error), t), 'err');
+      else toast(edit ? t('Commande confirmée', 'تم تأكيد الطلبية') : t('Colis enregistré (à envoyer plus tard)', 'تم حفظ الطرد'));
+      onDone();
+    } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal wide title={edit ? t(`Commande ${edit.ref} : vérifier et confirmer`, `الطلبية ${edit.ref}: تحقق وأكّد`) : t('Nouveau colis Yalidine', 'طرد ياليدين جديد')} onClose={onClose}>
+      <div className="space-y-4">
+        {!edit && <Field label={t('Vente liée (facultatif : remplit les champs)', 'بيع مرتبط (اختياري)')}>
+          <Select value={f.sale_id} onChange={e => pickSale(e.target.value)}><option value="">—</option>{sales.map(s => <option key={s.id} value={s.id}>{s.ref} · {s.clientName} · {money(s.total)}</option>)}</Select>
+        </Field>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('Prénom', 'الاسم')}><Input value={f.firstname} onChange={e => set({ firstname: e.target.value })} /></Field>
+          <Field label={t('Nom', 'اللقب')}><Input value={f.familyname} onChange={e => set({ familyname: e.target.value })} /></Field>
+          <Field label={t('Téléphone', 'الهاتف')}><Input inputMode="tel" value={f.phone} onChange={e => set({ phone: e.target.value })} placeholder="0555123456" /></Field>
+          <Field label={t('Téléphone 2 (facultatif)', 'هاتف ثان (اختياري)')}><Input inputMode="tel" value={f.phone2} onChange={e => set({ phone2: e.target.value })} /></Field>
+          <Field label={t('Wilaya', 'الولاية')}><Select value={f.wilaya_id} onChange={e => set({ wilaya_id: e.target.value, commune_id: '', stopdesk_id: '' })}><option value="">—</option>{geo.wilayas.map(w => <option key={w.id} value={w.id}>{String(w.id).padStart(2, '0')} · {w.name}</option>)}</Select></Field>
+          <Field label={t('Commune', 'البلدية')}><Select value={f.commune_id} onChange={e => set({ commune_id: e.target.value, stopdesk_id: '' })} disabled={!wid}><option value="">—</option>{communes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+        </div>
+        <div>
+          <span className="mb-1 block text-xs font-medium text-zinc-500">{t('Mode de livraison', 'نوع التوصيل')}</span>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => set({ desk: false, stopdesk_id: '' })} className={`rounded-full px-4 py-2 text-sm font-semibold ${!f.desk ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'}`}>{t('À domicile', 'للمنزل')}</button>
+            <button type="button" onClick={() => set({ desk: true })} className={`rounded-full px-4 py-2 text-sm font-semibold ${f.desk ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'}`}>{t('Stop Desk (bureau)', 'مكتب الاستلام')}</button>
+          </div>
+        </div>
+        {f.desk && <Field label={t('Bureau Stop Desk', 'مكتب الاستلام')}>
+          <Select value={f.stopdesk_id} onChange={e => set({ stopdesk_id: e.target.value })}><option value="">—</option>{centers.map(c => <option key={c.center_id} value={c.center_id}>{c.name}{c.commune_name ? ' · ' + c.commune_name : ''}</option>)}</Select>
+          {wid > 0 && !centers.length && <span className="mt-1 block text-xs text-rose-600">{t('Aucun bureau dans cette wilaya : choisissez « À domicile ».', 'لا يوجد مكتب في هذه الولاية')}</span>}
+        </Field>}
+        <Field label={t('Adresse', 'العنوان')}><Input value={f.address} onChange={e => set({ address: e.target.value })} /></Field>
+        <Field label={t('Produits (150 caractères max)', 'المنتجات (150 حرفاً كحد أقصى)')}><Input value={f.product_list} maxLength={150} onChange={e => set({ product_list: e.target.value })} /></Field>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label={t('Montant à encaisser (DA)', 'المبلغ عند التسليم')}><Input type="number" min="0" max="150000" value={f.price} onChange={e => set({ price: e.target.value })} /></Field>
+          <Field label={t('Valeur déclarée (DA)', 'القيمة المصرح بها')}><Input type="number" min="0" max="150000" value={f.declared} onChange={e => set({ declared: e.target.value })} /></Field>
+          <Field label={t('Poids (kg)', 'الوزن (كغ)')}><Input type="number" min="1" value={f.weight} onChange={e => set({ weight: e.target.value })} /></Field>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label={t('Longueur (cm)', 'الطول')}><Input type="number" min="1" value={f.length} onChange={e => set({ length: e.target.value })} /></Field>
+          <Field label={t('Largeur (cm)', 'العرض')}><Input type="number" min="1" value={f.width} onChange={e => set({ width: e.target.value })} /></Field>
+          <Field label={t('Hauteur (cm)', 'الارتفاع')}><Input type="number" min="1" value={f.height} onChange={e => set({ height: e.target.value })} /></Field>
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={f.free} onChange={e => set({ free: e.target.checked })} />{t('Livraison gratuite (à ma charge)', 'توصيل مجاني (على حسابي)')}</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={f.insurance} onChange={e => set({ insurance: e.target.checked })} />{t('Assurance', 'تأمين')}</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={f.exchange} onChange={e => set({ exchange: e.target.checked })} />{t('Échange (récupérer un article)', 'استبدال (استرجاع قطعة)')}</label>
+        </div>
+        {f.exchange && <Field label={t('Article à récupérer', 'القطعة المراد استرجاعها')}><Input value={f.collect} onChange={e => set({ collect: e.target.value })} /></Field>}
+        <Field label={t('Note interne (facultatif)', 'ملاحظة داخلية')}><Input value={f.note} onChange={e => set({ note: e.target.value })} /></Field>
+        <div className="rounded-2xl bg-zinc-50 p-3 text-sm">
+          {fee !== null
+            ? <div className="flex flex-wrap justify-between gap-2"><span>{t('Frais de livraison Yalidine (estimation)', 'رسوم التوصيل (تقدير)')} : <b className="tabular">{money(fee)}</b></span><span>{f.free ? t('Le client paie', 'الزبون يدفع') + ' ' : t('Le client paie', 'الزبون يدفع') + ' '}<b className="tabular">{money(price + (f.free ? 0 : fee))}</b></span></div>
+            : <span className="text-zinc-500">{t('Choisissez la commune pour voir les frais de livraison.', 'اختر البلدية لرؤية الرسوم')}</span>}
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Btn v="ghost" disabled={busy} onClick={() => send(false)}>{edit ? t('Confirmer sans envoyer', 'تأكيد بدون إرسال') : t('Enregistrer sans envoyer', 'حفظ بدون إرسال')}</Btn>
+          <Btn v="accent" disabled={busy} onClick={() => send(true)}><Icon n="truck" s={16} />{busy ? '…' : edit ? t('Confirmer et envoyer à Yalidine', 'تأكيد وإرسال إلى ياليدين') : t('Envoyer à Yalidine', 'إرسال إلى ياليدين')}</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ShipDetail({ s, onClose, onChanged, onEdit }) {
+  const { t, lang, money, toast } = useApp();
+  const [ev, setEv] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [stSel, setStSel] = useState('');
+  useEffect(() => { sb.from('shipment_events').select('*').eq('shipment_id', s.id).order('at').then(r => setEv(r.data || [])); }, [s.id, s.status, s.last_status]);
+  const run = async (action, body, ok) => { setBusy(true); try { await livCall(action, body); if (ok) toast(ok); await onChanged(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
+  const stInfo = SHIP_ST[s.status] || SHIP_ST.draft;
+  const row = (k, v) => v ? <div className="flex justify-between gap-3 border-b border-zinc-100 py-1.5 text-sm"><span className="text-zinc-500">{k}</span><span className="text-end font-medium">{v}</span></div> : null;
+  return (
+    <Modal wide title={`${s.ref}${s.tracking ? ' · ' + s.tracking : ''}`} onClose={onClose}>
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2"><Badge tone={stInfo.tone}>{lang === 'ar' ? stInfo.ar : stInfo.fr}</Badge>{s.last_status && <span className="text-xs text-zinc-500">Yalidine : {s.last_status}{s.last_reason ? ' · ' + s.last_reason : ''}</span>}</div>
+        {s.error && <div className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{s.error}</div>}
+        <div>
+          {row(t('Client', 'الزبون'), `${s.firstname} ${s.familyname}`.trim())}
+          {row(t('Téléphone', 'الهاتف'), s.phone + (s.phone2 ? ' / ' + s.phone2 : ''))}
+          {row(t('Destination', 'الوجهة'), `${s.commune_name}, ${s.wilaya_name}`)}
+          {row(t('Mode', 'النوع'), s.is_stopdesk ? t('Stop Desk', 'مكتب') + (s.stopdesk_name ? ' · ' + s.stopdesk_name : '') : t('À domicile', 'للمنزل'))}
+          {row(t('Adresse', 'العنوان'), s.address)}
+          {row(t('Produits', 'المنتجات'), s.product_list)}
+          {row(t('À encaisser', 'المبلغ عند التسليم'), money(s.price))}
+          {row(t('Frais de livraison', 'رسوم التوصيل'), s.delivery_fee != null ? money(s.delivery_fee) : '')}
+          {row(t('Échange', 'استبدال'), s.has_exchange ? s.product_to_collect || t('Oui', 'نعم') : '')}
+          {row(t('Note', 'ملاحظة'), s.note)}
+          {row(t('Créé', 'أنشئ'), fmtShipDT(s.created_at))}
+          {row(t('Livré', 'سُلّم'), s.delivered_at ? fmtShipDT(s.delivered_at) : '')}
+          {row(t('Appels', 'المكالمات'), s.attempts ? `${s.attempts} ${t('tentative(s)', 'محاولة')}${s.last_call_at ? ' · ' + fmtShipDT(s.last_call_at) : ''}` : '')}
+        </div>
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">{t('Historique', 'السجل')}</div>
+          {ev === null ? <div className="text-sm text-zinc-400">…</div> : !ev.length ? <div className="text-sm text-zinc-400">{t('Aucun événement', 'لا أحداث')}</div> :
+            <ol className="space-y-2 border-s-2 border-zinc-100 ps-4">{ev.map(e => <li key={e.id} className="text-sm"><div className="font-medium">{e.status}{e.reason ? <span className="font-normal text-zinc-500"> · {e.reason}</span> : null}</div><div className="text-xs text-zinc-400">{fmtShipDT(e.at)}{e.source === 'manual' ? ' · ' + t('manuel', 'يدوي') : ''}</div></li>)}</ol>}
+        </div>
+        <div className="flex flex-wrap items-end gap-2 border-t border-zinc-100 pt-3">
+          {s.tracking && <Btn v="ghost" disabled={busy} onClick={() => run('sync_status', { ids: [s.id] }, t('Statut mis à jour', 'تم تحديث الحالة'))}>{t('Actualiser le statut', 'تحديث الحالة')}</Btn>}
+          {s.label_url && <a href={s.label_url} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-full border border-zinc-200 bg-white px-4 py-2 text-sm font-semibold hover:bg-zinc-50">{t('Étiquette (PDF)', 'الملصق (PDF)')}</a>}
+          {!s.tracking && PRE_ST.includes(s.status) && <Btn v="ghost" disabled={busy} onClick={() => { onClose(); onEdit(s); }}>{t('Modifier / confirmer', 'تعديل / تأكيد')}</Btn>}
+          {!s.tracking && ['draft', 'confirmed'].includes(s.status) && <Btn v="accent" disabled={busy} onClick={() => run('send_shipment', { id: s.id }, t('Colis envoyé à Yalidine', 'تم الإرسال'))}>{t('Envoyer à Yalidine', 'إرسال إلى ياليدين')}</Btn>}
+          {s.status === 'returned' && s.sale_id && !s.restocked_at && <Btn v="accent" disabled={busy} onClick={() => confirm(t('Remettre les articles de ce colis en stock ?', 'إعادة قطع هذا الطرد إلى المخزون؟')) && run('restock_return', { id: s.id }, t('Articles remis en stock', 'تمت إعادة القطع إلى المخزون'))}>{t('Remettre en stock', 'إعادة إلى المخزون')}</Btn>}
+          {s.restocked_at && <Badge tone="green">{t('Remis en stock', 'أُعيد للمخزون')}</Badge>}
+          {s.status === 'delivered' && <Btn v="ghost" disabled={busy} onClick={() => run('set_cod', { id: s.id, settled: !s.cod_settled }, t('Mis à jour', 'تم التحديث'))}>{s.cod_settled ? t('Marquer non reversé', 'غير محصّل') : t('Marquer reversé par Yalidine', 'تم استلام المبلغ من ياليدين')}</Btn>}
+          {!['delivered', 'cancelled', 'returned', 'draft'].includes(s.status) && <Btn v="danger" disabled={busy} onClick={() => confirm(s.tracking ? t('Annuler ce colis chez Yalidine ? (possible seulement tant qu’il est en préparation)', 'إلغاء الطرد لدى ياليدين؟') : t('Annuler cette commande ?', 'إلغاء هذه الطلبية؟')) && run('cancel_shipment', { id: s.id }, t('Annulé', 'تم الإلغاء'))}>{s.tracking ? t('Annuler le colis', 'إلغاء الطرد') : t('Annuler la commande', 'إلغاء الطلبية')}</Btn>}
+          {s.status === 'draft' && <Btn v="danger" disabled={busy} onClick={() => confirm(t('Supprimer ce brouillon ?', 'حذف المسودة؟')) && run('delete_draft', { id: s.id }, t('Brouillon supprimé', 'تم الحذف')).then(onClose)}>{t('Supprimer', 'حذف')}</Btn>}
+        </div>
+        {s.status !== 'cancelled' && !PRE_ST.includes(s.status) && <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-zinc-50 p-3">
+          <Field label={t('Corriger le statut à la main', 'تصحيح الحالة يدوياً')}><Select value={stSel} onChange={e => setStSel(e.target.value)} className="!w-56"><option value="">—</option>{['preparation', 'transit', 'out_for_delivery', 'delivered', 'failed', 'returned'].map(k => <option key={k} value={k}>{lang === 'ar' ? SHIP_ST[k].ar : SHIP_ST[k].fr}</option>)}</Select></Field>
+          <Btn v="ghost" disabled={busy || !stSel} onClick={() => run('mark_status', { id: s.id, status: stSel }, t('Statut corrigé', 'تم تصحيح الحالة')).then(() => setStSel(''))}>{t('Appliquer', 'تطبيق')}</Btn>
+        </div>}
+      </div>
+    </Modal>
+  );
+}
+
+function LivSettings({ geo, onSynced }) {
+  const { t, toast, lang } = useApp();
+  const [st, setSt] = useState(null);
+  const [apiId, setApiId] = useState(''), [tok, setTok] = useState(''), [fromW, setFromW] = useState(''), [sec, setSec] = useState('');
+  const [busy, setBusy] = useState('');
+  const load = async () => { try { const r = await livCall('get_settings'); setSt(r); setApiId(r.api_id || ''); setFromW(r.from_wilaya_name || ''); } catch (e) { toast(errText(e, t), 'err'); } };
+  useEffect(() => { load(); }, []);
+  const run = async (key, fn, ok) => { setBusy(key); try { const r = await fn(); if (ok) toast(typeof ok === 'function' ? ok(r) : ok); await load(); return r; } catch (e) { toast(errText(e, t), 'err'); return null; } finally { setBusy(''); } };
+  const save = () => run('save', () => { const w = geo && geo.wilayas.find(x => nz(x.name) === nz(fromW)); return livCall('save_settings', { api_id: apiId, api_token: tok, from_wilaya_id: w ? w.id : undefined, from_wilaya_name: fromW, webhook_secret: sec }).then(r => { setTok(''); setSec(''); return r; }); }, t('Réglages enregistrés', 'تم حفظ الإعدادات'));
+  const sync = () => run('sync', async () => { const r = await livCall('sync_geo'); GEO = null; await onSynced(); return r; }, r => t(`Synchronisé : ${r.wilayas} wilayas, ${r.communes} communes, ${r.centres} bureaux, ${r.tarifs} tarifs`, `تمت المزامنة: ${r.wilayas} ولاية، ${r.communes} بلدية، ${r.centres} مكتب`));
+  if (!st) return <Card className="p-6 text-sm text-zinc-400">…</Card>;
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="space-y-3 p-5">
+        <h3 className="font-bold">{t('Connexion Yalidine', 'الربط مع ياليدين')}</h3>
+        <p className="text-xs text-zinc-500">{t('Les clés se génèrent dans votre compte Yalidine (section Développement / API). Elles sont gardées côté serveur, jamais visibles dans l’application.', 'تُنشأ المفاتيح من حسابك في ياليدين وتُحفظ في الخادم فقط.')}</p>
+        <Field label="API ID"><Input value={apiId} onChange={e => setApiId(e.target.value)} autoComplete="off" /></Field>
+        <Field label={t('API Token', 'API Token')}><Input type="password" value={tok} onChange={e => setTok(e.target.value)} autoComplete="new-password" placeholder={st.token_last4 ? '•••• ' + st.token_last4 + ' ' + t('(laisser vide pour garder)', '(اتركه فارغاً للإبقاء)') : ''} /></Field>
+        <Field label={t('Wilaya de départ (où vous déposez les colis)', 'ولاية الإرسال')}>
+          <Input list="liv-wil" value={fromW} onChange={e => setFromW(e.target.value)} placeholder="Alger" />
+          <datalist id="liv-wil">{(geo ? geo.wilayas : []).map(w => <option key={w.id} value={w.name} />)}</datalist>
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          <Btn v="accent" disabled={!!busy} onClick={save}>{busy === 'save' ? '…' : t('Enregistrer', 'حفظ')}</Btn>
+          <Btn v="ghost" disabled={!!busy || !st.configured} onClick={() => run('test', () => livCall('test'), t('Connexion réussie', 'تم الاتصال بنجاح'))}>{busy === 'test' ? '…' : t('Tester la connexion', 'اختبار الاتصال')}</Btn>
+        </div>
+        <div className="text-xs">{st.configured ? <Badge tone="green">{t('Clés enregistrées', 'المفاتيح محفوظة')}</Badge> : <Badge tone="amber">{t('Pas encore connecté', 'غير متصل')}</Badge>}</div>
+      </Card>
+      <Card className="space-y-3 p-5">
+        <h3 className="font-bold">{t('Wilayas, communes, bureaux et tarifs', 'الولايات والبلديات والمكاتب والتعريفات')}</h3>
+        <p className="text-xs text-zinc-500">{t('Chargés depuis Yalidine. À refaire si vous changez la wilaya de départ ou si les tarifs changent.', 'تُحمّل من ياليدين. أعد المزامنة عند تغيير الولاية أو التعريفات.')}</p>
+        <Btn v="accent" disabled={!!busy || !st.configured} onClick={sync}>{busy === 'sync' ? t('Synchronisation… (peut durer 30 s)', 'جارٍ المزامنة…') : t('Synchroniser maintenant', 'مزامنة الآن')}</Btn>
+        {st.last_sync && <div className="text-xs text-zinc-500">{t('Dernière synchro', 'آخر مزامنة')} : {fmtShipDT(st.last_sync)}{st.last_sync_info ? ` · ${st.last_sync_info.wilayas} wilayas · ${st.last_sync_info.communes} communes · ${st.last_sync_info.centres} bureaux · ${st.last_sync_info.tarifs} tarifs` : ''}</div>}
+        <hr className="border-zinc-100" />
+        <h3 className="font-bold">{t('Suivi automatique (webhook)', 'التتبع التلقائي')}</h3>
+        <p className="text-xs text-zinc-500">{t('Dans Yalidine : Développement → Webhooks, ajoutez cette adresse pour les mises à jour de colis, puis collez ici la clé secrète que Yalidine affiche.', 'في ياليدين: التطوير ← Webhooks، أضف هذا العنوان ثم الصق المفتاح السري هنا.')}</p>
+        <div className="flex gap-2"><Input readOnly value={st.webhook_url} onFocus={e => e.target.select()} /><Btn v="ghost" onClick={() => { try { navigator.clipboard.writeText(st.webhook_url); toast(t('Copié', 'تم النسخ')); } catch (e) {} }}>{t('Copier', 'نسخ')}</Btn></div>
+        <Field label={t('Clé secrète du webhook', 'المفتاح السري')}><Input type="password" value={sec} onChange={e => setSec(e.target.value)} autoComplete="new-password" placeholder={st.webhook_secret_set ? t('Enregistrée (laisser vide pour garder)', 'محفوظ') : ''} /></Field>
+        <Btn v="ghost" disabled={!!busy || !sec} onClick={save}>{t('Enregistrer la clé', 'حفظ المفتاح')}</Btn>
+        <p className="text-xs text-zinc-400">{t('Sans webhook, utilisez le bouton « Actualiser les statuts » de la page Colis.', 'بدون Webhook استخدم زر تحديث الحالات.')}</p>
+      </Card>
+    </div>
+  );
+}
+
+function Livraison() {
+  const { t, lang, money, toast } = useApp();
+  const [tab, setTab] = useState('confirm');
+  const [ships, setShips] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [geo, setGeo] = useState(GEO);
+  const [from, setFrom] = useState(''), [to, setTo] = useState('');
+  const [st, setSt] = useState('all');
+  const [q, setQ] = useState('');
+  const [newM, setNewM] = useState(false);
+  const [editS, setEditS] = useState(null);
+  const [detailId, setDetailId] = useState(null);
+  const [tq, setTq] = useState('');
+  const load = async () => { try { setShips(await pageAll(() => sb.from('shipments').select('*').order('created_at', { ascending: false }).order('id'))); } catch (e) { toast(errText(e, t), 'err'); } finally { setLoading(false); } };
+  const reloadGeo = async () => { GEO = null; try { setGeo(await loadGeo()); } catch (e) {} };
+  useEffect(() => { livCall('import_web_orders').catch(() => {}).then(load); loadGeo().then(setGeo).catch(() => {}); }, []);
+  const callAct = async (id, result, okMsg) => { setBusy(true); try { await livCall('log_call', { id, result }); if (okMsg) toast(okMsg); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
+  const sendNow = async id => { setBusy(true); try { await livCall('send_shipment', { id }); toast(t('Colis envoyé à Yalidine', 'تم الإرسال')); await load(); } catch (e) { toast(errText(e, t), 'err'); await load(); } finally { setBusy(false); } };
+  const syncAll = async () => { setBusy(true); try { const r = await livCall('sync_status'); toast(t(`${r.checked} colis vérifiés`, `تم فحص ${r.checked} طرد`)); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
+  const inR = s => { const d = locDay(s.created_at); return (!from || d >= from) && (!to || d <= to); };
+  const needle = nz(q);
+  const rows = ships.filter(s => inR(s) && (st === 'all' || s.status === st) && (!needle || nz([s.ref, s.tracking, s.firstname, s.familyname, s.phone, s.commune_name, s.wilaya_name].join(' ')).includes(needle)));
+  const count = k => ships.filter(s => inR(s) && (k === 'all' || s.status === k)).length;
+  const inRange = ships.filter(inR);
+  const active = inRange.filter(s => ['preparation', 'transit', 'out_for_delivery'].includes(s.status)).length;
+  const delivered = inRange.filter(s => s.status === 'delivered');
+  const lost = inRange.filter(s => s.status === 'returned' || s.status === 'failed').length;
+  const codPending = ships.filter(s => s.status === 'delivered' && !s.cod_settled).reduce((a, s) => a + Number(s.price), 0);
+  const detail = ships.find(s => s.id === detailId) || null;
+  const noSetup = geo && !geo.wilayas.length;
+  const toConfirm = ships.filter(s => PRE_ST.includes(s.status) && !s.tracking);
+  const openEdit = s => { if (noSetup) { setTab('reglages'); return; } setEditS(s); };
+  const tabBtn = (k, label) => <button key={k} onClick={() => setTab(k)} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${tab === k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'text-zinc-500 hover:bg-zinc-100'}`}>{label}</button>;
+  const cod = ships.filter(s => s.status === 'delivered');
+  const codDone = cod.filter(s => s.cod_settled);
+  const toggleCod = async s => { setBusy(true); try { await livCall('set_cod', { id: s.id, settled: !s.cod_settled }); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
+  const fees = geo ? geo.feeRows.filter(f => !tq || nz(f.to_wilaya_name + ' ' + f.to_wilaya_id).includes(nz(tq))) : [];
+  const rng = (f, key) => { const v = Object.values(f.per_commune || {}).map(x => Number(x[key])).filter(x => Number.isFinite(x) && x > 0); return v.length ? (Math.min(...v) === Math.max(...v) ? money(v[0]) : money(Math.min(...v)) + ' – ' + money(Math.max(...v))) : '—'; };
+  return (
+    <div>
+      <PageTitle title={t('Livraison', 'التوصيل')} sub={t('Colis Yalidine : envoi, suivi, retours et paiement à la livraison', 'طرود ياليدين: الإرسال والتتبع والمرتجعات والدفع عند التسليم')}
+        right={(tab === 'colis' || tab === 'confirm') && <div className="flex flex-wrap gap-2"><Btn v="ghost" disabled={busy} onClick={syncAll}>{busy ? '…' : t('Actualiser les statuts', 'تحديث الحالات')}</Btn><Btn v="accent" onClick={() => noSetup ? setTab('reglages') : setNewM(true)}><Icon n="plus" s={16} />{t('Nouveau colis', 'طرد جديد')}</Btn></div>} />
+      <div className="mb-4 inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-sm">
+        {tabBtn('confirm', t('À confirmer', 'للتأكيد') + (toConfirm.length ? ` (${toConfirm.length})` : ''))}{tabBtn('colis', t('Colis', 'الطرود'))}{tabBtn('cod', t('Paiements (COD)', 'المدفوعات'))}{tabBtn('tarifs', t('Tarifs', 'التعريفات'))}{tabBtn('reglages', t('Réglages Yalidine', 'إعدادات ياليدين'))}
+      </div>
+      {noSetup && tab !== 'reglages' && <Card className="mb-4 border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{t('Première utilisation : ouvrez « Réglages Yalidine », entrez vos clés API puis cliquez sur « Synchroniser maintenant ».', 'أول استخدام: افتح إعدادات ياليدين، أدخل المفاتيح ثم اضغط مزامنة.')}</Card>}
+      {tab === 'confirm' && <Card className="overflow-hidden">
+        <div className="border-b border-zinc-100 px-4 py-3 text-sm text-zinc-500">{t('Appelez le client, puis confirmez : la commande part ensuite chez Yalidine. Les commandes passées sur la boutique en ligne arrivent ici automatiquement.', 'اتصل بالزبون ثم أكّد: بعدها تُرسل الطلبية إلى ياليدين. طلبيات المتجر تصل هنا تلقائياً.')}</div>
+        <div className="overflow-x-auto"><table className="w-full text-sm">
+          <thead className="bg-zinc-50 text-xs text-zinc-500"><tr><th className="px-4 py-3 text-start">{t('Commande', 'الطلبية')}</th><th className="px-4 py-3 text-start">{t('Client', 'الزبون')}</th><th className="px-4 py-3 text-start">{t('Destination', 'الوجهة')}</th><th className="px-4 py-3 text-end">{t('Montant', 'المبلغ')}</th><th className="px-4 py-3 text-start">{t('Statut', 'الحالة')}</th><th className="px-4 py-3 text-end">{t('Actions', 'إجراءات')}</th></tr></thead>
+          <tbody>
+            {loading ? <tr><td colSpan="6" className="px-4 py-8 text-center text-zinc-400">…</td></tr> : !toConfirm.length ? <tr><td colSpan="6" className="px-4 py-8 text-center text-zinc-400">{t('Aucune commande à confirmer', 'لا توجد طلبيات للتأكيد')}</td></tr> :
+              toConfirm.map(s => { const si = SHIP_ST[s.status] || SHIP_ST.draft; return (
+                <tr key={s.id} className="border-t border-zinc-100 align-top">
+                  <td className="cursor-pointer px-4 py-3" onClick={() => setDetailId(s.id)}><div className="font-semibold">{s.ref}</div><div className="max-w-[220px] truncate text-xs text-zinc-500">{s.product_list || '—'}</div><div className="text-[11px] text-zinc-400">{fmtShipDT(s.created_at)}</div></td>
+                  <td className="px-4 py-3"><div className="font-medium">{`${s.firstname} ${s.familyname}`.trim()}</div>{s.phone ? <a href={'tel:' + s.phone} className="tabular text-xs text-sky-700 underline">{s.phone}</a> : <span className="text-xs text-rose-600">{t('Téléphone manquant', 'الهاتف ناقص')}</span>}</td>
+                  <td className="px-4 py-3">{s.commune_name || s.wilaya_name ? <><div>{s.commune_name || '—'}</div><div className="text-xs text-zinc-500">{s.wilaya_name || '—'}</div></> : <span className="text-xs text-amber-700">{t('À compléter', 'يجب إكماله')}</span>}</td>
+                  <td className="tabular px-4 py-3 text-end font-semibold">{money(s.price)}</td>
+                  <td className="px-4 py-3"><Badge tone={si.tone}>{lang === 'ar' ? si.ar : si.fr}</Badge>{s.attempts > 0 && <div className="mt-0.5 text-[11px] text-zinc-500">{s.attempts} {t('appel(s) sans réponse', 'مكالمة بدون رد')}</div>}{s.error && <div className="mt-0.5 text-[11px] text-rose-600">{t('Refusé par Yalidine', 'رفضه ياليدين')}</div>}</td>
+                  <td className="px-4 py-3"><div className="flex flex-wrap justify-end gap-1.5">
+                    <Btn v="accent" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => openEdit(s)}>{s.status === 'confirmed' ? t('Modifier', 'تعديل') : t('Confirmer', 'تأكيد')}</Btn>
+                    {s.status === 'confirmed' && <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => sendNow(s.id)}><Icon n="truck" s={14} />{t('Envoyer', 'إرسال')}</Btn>}
+                    {s.status !== 'confirmed' && <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => callAct(s.id, 'no_answer', t('Noté : injoignable', 'تم التسجيل: لا يرد'))}>{t('Injoignable', 'لا يرد')}</Btn>}
+                    {s.status !== 'confirmed' && <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => callAct(s.id, 'callback', t('Noté : à rappeler', 'تم التسجيل: للاتصال لاحقاً'))}>{t('À rappeler', 'اتصل لاحقاً')}</Btn>}
+                    <Btn v="danger" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => confirm(t('Le client refuse : annuler cette commande ?', 'الزبون رفض: إلغاء الطلبية؟')) && callAct(s.id, 'refused', t('Commande annulée', 'تم إلغاء الطلبية'))}>{t('Refusée', 'رفض')}</Btn>
+                  </div></td>
+                </tr>); })}
+          </tbody>
+        </table></div>
+      </Card>}
+      {tab === 'colis' && <>
+        <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Kpi label={t('Colis', 'الطرود')} value={inRange.length} icon="box" />
+          <Kpi label={t('En cours', 'قيد التوصيل')} value={active} icon="truck" tone="blue" />
+          <Kpi label={t('Livrés', 'تم تسليمها')} value={delivered.length} icon="check" tone="green" hint={inRange.length ? Math.round(delivered.length * 100 / inRange.length) + ' %' : ''} />
+          <Kpi label={t('Retours / échecs', 'مرتجع / فشل')} value={lost} icon="alert" tone="amber" />
+        </div>
+        <Card className="mb-4 space-y-3 p-4">
+          <DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} />
+          <div className="flex flex-wrap gap-2">
+            {['all', ...Object.keys(SHIP_ST)].map(k => <button key={k} onClick={() => setSt(k)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${st === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>{k === 'all' ? t('Tous', 'الكل') : (lang === 'ar' ? SHIP_ST[k].ar : SHIP_ST[k].fr)} · {count(k)}</button>)}
+          </div>
+          <Input value={q} onChange={e => setQ(e.target.value)} placeholder={t('Rechercher : suivi, nom, téléphone, commune…', 'بحث: التتبع، الاسم، الهاتف، البلدية…')} />
+        </Card>
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <thead className="bg-zinc-50 text-start text-xs text-zinc-500"><tr><th className="px-4 py-3 text-start">{t('Colis', 'الطرد')}</th><th className="px-4 py-3 text-start">{t('Client', 'الزبون')}</th><th className="px-4 py-3 text-start">{t('Destination', 'الوجهة')}</th><th className="px-4 py-3 text-end">{t('À encaisser', 'المبلغ')}</th><th className="px-4 py-3 text-start">{t('Statut', 'الحالة')}</th><th className="px-4 py-3"></th></tr></thead>
+            <tbody>
+              {loading ? <tr><td colSpan="6" className="px-4 py-8 text-center text-zinc-400">…</td></tr> : !rows.length ? <tr><td colSpan="6" className="px-4 py-8 text-center text-zinc-400">{t('Aucun colis', 'لا توجد طرود')}</td></tr> :
+                rows.map(s => { const si = SHIP_ST[s.status] || SHIP_ST.draft; return (
+                  <tr key={s.id} className="cursor-pointer border-t border-zinc-100 hover:bg-zinc-50" onClick={() => setDetailId(s.id)}>
+                    <td className="px-4 py-3"><div className="font-semibold">{s.ref}</div><div className="tabular text-xs text-zinc-500">{s.tracking || '—'}</div><div className="text-[11px] text-zinc-400">{fmtShipDT(s.created_at)}</div></td>
+                    <td className="px-4 py-3"><div className="font-medium">{`${s.firstname} ${s.familyname}`.trim()}</div><div className="tabular text-xs text-zinc-500">{s.phone}</div></td>
+                    <td className="px-4 py-3"><div>{s.commune_name}</div><div className="text-xs text-zinc-500">{s.wilaya_name} · {s.is_stopdesk ? 'Stop Desk' : t('Domicile', 'منزل')}</div></td>
+                    <td className="tabular px-4 py-3 text-end font-semibold">{money(s.price)}</td>
+                    <td className="px-4 py-3"><Badge tone={si.tone}>{lang === 'ar' ? si.ar : si.fr}</Badge>{s.last_status && s.status !== 'draft' && <div className="mt-0.5 text-[11px] text-zinc-400">{s.last_status}</div>}{s.error && <div className="mt-0.5 text-[11px] text-rose-600">{t('Refusé par Yalidine', 'رفضه ياليدين')}</div>}</td>
+                    <td className="px-4 py-3 text-end" onClick={e => e.stopPropagation()}>{s.label_url && <a href={s.label_url} target="_blank" rel="noreferrer" className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-200">{t('Étiquette', 'ملصق')}</a>}</td>
+                  </tr>); })}
+            </tbody>
+          </table></div>
+        </Card>
+      </>}
+      {tab === 'cod' && <>
+        <div className="mb-4 grid gap-3 sm:grid-cols-3">
+          <Kpi label={t('Livrés (montants encaissés par Yalidine)', 'المسلّمة')} value={money(cod.reduce((a, s) => a + Number(s.price), 0))} icon="wallet" tone="green" hint={cod.length + ' ' + t('colis', 'طرد')} />
+          <Kpi label={t('Reçu de Yalidine', 'المستلم من ياليدين')} value={money(codDone.reduce((a, s) => a + Number(s.price), 0))} icon="check" hint={codDone.length + ' ' + t('colis', 'طرد')} />
+          <Kpi label={t('Reste à recevoir', 'المتبقي')} value={money(codPending)} icon="alert" tone="amber" hint={(cod.length - codDone.length) + ' ' + t('colis', 'طرد')} />
+        </div>
+        <Card className="overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm">
+          <thead className="bg-zinc-50 text-xs text-zinc-500"><tr><th className="px-4 py-3 text-start">{t('Colis', 'الطرد')}</th><th className="px-4 py-3 text-start">{t('Client', 'الزبون')}</th><th className="px-4 py-3 text-start">{t('Livré le', 'تاريخ التسليم')}</th><th className="px-4 py-3 text-end">{t('Montant', 'المبلغ')}</th><th className="px-4 py-3 text-end">{t('Reversé', 'محصّل')}</th></tr></thead>
+          <tbody>{!cod.length ? <tr><td colSpan="5" className="px-4 py-8 text-center text-zinc-400">{t('Aucun colis livré pour le moment', 'لا توجد طرود مسلّمة')}</td></tr> : cod.map(s => <tr key={s.id} className="border-t border-zinc-100"><td className="px-4 py-3"><div className="font-semibold">{s.ref}</div><div className="tabular text-xs text-zinc-500">{s.tracking}</div></td><td className="px-4 py-3">{`${s.firstname} ${s.familyname}`.trim()}</td><td className="px-4 py-3 text-zinc-500">{fmtShipDT(s.delivered_at)}</td><td className="tabular px-4 py-3 text-end font-semibold">{money(s.price)}</td><td className="px-4 py-3 text-end"><input type="checkbox" disabled={busy} checked={!!s.cod_settled} onChange={() => toggleCod(s)} className="h-4 w-4" /></td></tr>)}</tbody>
+        </table></div></Card>
+      </>}
+      {tab === 'tarifs' && <>
+        <Card className="mb-4 p-4"><Input value={tq} onChange={e => setTq(e.target.value)} placeholder={t('Rechercher une wilaya…', 'ابحث عن ولاية…')} /></Card>
+        <Card className="overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm">
+          <thead className="bg-zinc-50 text-xs text-zinc-500"><tr><th className="px-4 py-3 text-start">{t('Wilaya', 'الولاية')}</th><th className="px-4 py-3 text-start">{t('Zone', 'المنطقة')}</th><th className="px-4 py-3 text-end">{t('À domicile', 'للمنزل')}</th><th className="px-4 py-3 text-end">{t('Stop Desk', 'المكتب')}</th><th className="px-4 py-3 text-end">{t('Retour', 'الإرجاع')}</th><th className="px-4 py-3 text-end">{t('COD %', 'COD %')}</th><th className="px-4 py-3 text-end">{t('Assurance %', 'التأمين %')}</th></tr></thead>
+          <tbody>{!fees.length ? <tr><td colSpan="7" className="px-4 py-8 text-center text-zinc-400">{t('Pas de tarifs : synchronisez depuis « Réglages Yalidine ».', 'لا توجد تعريفات: قم بالمزامنة')}</td></tr> : fees.map(f => <tr key={f.to_wilaya_id} className="border-t border-zinc-100"><td className="px-4 py-2.5 font-medium">{String(f.to_wilaya_id).padStart(2, '0')} · {f.to_wilaya_name}</td><td className="px-4 py-2.5 text-zinc-500">{f.zone ?? '—'}</td><td className="tabular px-4 py-2.5 text-end">{rng(f, 'express_home')}</td><td className="tabular px-4 py-2.5 text-end">{rng(f, 'express_desk')}</td><td className="tabular px-4 py-2.5 text-end">{f.retour_fee != null ? money(f.retour_fee) : '—'}</td><td className="tabular px-4 py-2.5 text-end">{f.cod_percentage ?? '—'}</td><td className="tabular px-4 py-2.5 text-end">{f.insurance_percentage ?? '—'}</td></tr>)}</tbody>
+        </table></div></Card>
+      </>}
+      {tab === 'reglages' && <LivSettings geo={geo} onSynced={reloadGeo} />}
+      {newM && geo && geo.wilayas.length > 0 && <ShipForm geo={geo} ships={ships} onClose={() => setNewM(false)} onDone={() => { setNewM(false); load(); }} />}
+      {editS && geo && geo.wilayas.length > 0 && <ShipForm geo={geo} ships={ships} edit={editS} onClose={() => setEditS(null)} onDone={() => { setEditS(null); load(); }} />}
+      {detail && <ShipDetail s={detail} onClose={() => setDetailId(null)} onChanged={load} onEdit={openEdit} />}
+    </div>
+  );
+}
+
 const VIEWS = {
   dash: Dashboard,
   stock: () => <Hub tabs={GESTION_TABS} initial="produits" />,
@@ -3513,7 +3905,7 @@ const VIEWS = {
   fid: Fidelite, bons: Bons,
   pos: () => <PosEntry />, vjour: VentesJour, stockv: StockEntry, pts: Points,
   portail: () => <Fournisseur mode="portail" />, reassort: () => <Fournisseur mode="reassort" />,
-  boutique: Storefront, mesp: MesPoints, users: Utilisateurs, vendeurs: Vendeurs,
+  boutique: Storefront, mesp: MesPoints, users: Utilisateurs, vendeurs: Vendeurs, livraison: Livraison,
 };
 
 function Shell({ session, lang, setLang }) {
