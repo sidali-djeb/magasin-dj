@@ -3571,6 +3571,21 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
   const set = p => setF(x => ({ ...x, ...p }));
+  const [items, setItems] = useState([]);
+  const [q, setQ] = useState('');
+  const applyItems = arr => {
+    setItems(arr);
+    const tot = arr.reduce((a, i) => a + i.qty * i.price, 0);
+    set({ product_list: arr.map(i => `${i.qty}x ${i.name}`).join(', ').slice(0, 150), price: String(tot), declared: String(tot) });
+  };
+  const addItem = (p, v) => {
+    const key = v.id; const fr = vLabel(v, 'fr');
+    const ex = items.find(i => i.key === key);
+    applyItems(ex ? items.map(i => i.key === key ? { ...i, qty: i.qty + 1 } : i) : [...items, { key, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]);
+    setQ('');
+  };
+  const nq = nz(q);
+  const hits = nq.length < 2 ? [] : db.products.flatMap(p => (p.variants.length ? p.variants : []).map(v => ({ p, v }))).filter(({ p, v }) => nz(prodText(p, '') + ' ' + vLabel(v, 'fr')).includes(nq)).slice(0, 8);
   const used = new Set(ships.filter(x => x.sale_id && x.status !== 'cancelled').map(x => x.sale_id));
   const sales = db.sales.filter(s => !used.has(s.id)).slice(0, 150);
   const pickSale = id => {
@@ -3585,7 +3600,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const wid = Number(f.wilaya_id) || 0, cid = Number(f.commune_id) || 0;
   const communes = geo.communes.filter(x => x.wilaya_id === wid && x.is_deliverable !== false);
   const commune = geo.communes.find(x => x.id === cid);
-  const centers = geo.centers.filter(x => cid && x.commune_id === cid).concat(geo.centers.filter(x => wid && x.wilaya_id === wid && x.commune_id !== cid));
+  const centers = geo.centers.filter(x => wid && x.wilaya_id === wid).sort((a, b) => (a.commune_id === cid ? 0 : 1) - (b.commune_id === cid ? 0 : 1));
   const fee = feeOf(geo, wid, cid, f.desk);
   const price = Math.round(Number(f.price) || 0);
   const send = async doSend => {
@@ -3632,10 +3647,15 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
           </div>
         </div>
         {f.desk && <Field label={t('Bureau Stop Desk', 'مكتب الاستلام')}>
-          <Select value={f.stopdesk_id} onChange={e => set({ stopdesk_id: e.target.value })}><option value="">—</option>{centers.map(c => <option key={c.center_id} value={c.center_id}>{c.name}{c.commune_name ? ' · ' + c.commune_name : ''}</option>)}</Select>
+          <Select value={f.stopdesk_id} onChange={e => { const ce = centers.find(x => String(x.center_id) === e.target.value); set({ stopdesk_id: e.target.value, ...(ce && ce.commune_id ? { commune_id: String(ce.commune_id) } : {}) }); }}><option value="">—</option>{centers.map(c => <option key={c.center_id} value={c.center_id}>{c.name}{c.commune_name ? ' · ' + c.commune_name : ''}</option>)}</Select>
           {wid > 0 && !centers.length && <span className="mt-1 block text-xs text-rose-600">{t('Aucun bureau dans cette wilaya : choisissez « À domicile ».', 'لا يوجد مكتب في هذه الولاية')}</span>}
         </Field>}
         <Field label={t('Adresse', 'العنوان')}><Input value={f.address} onChange={e => set({ address: e.target.value })} /></Field>
+        <Field label={t('Produits de la plateforme', 'منتجات المنصة')}>
+          <Input value={q} placeholder={t('Rechercher un produit (nom, SKU, couleur, taille)…', 'ابحث عن منتج…')} onChange={e => setQ(e.target.value)} />
+          {hits.length > 0 && <div className="mt-1 max-h-56 overflow-auto rounded-xl border border-zinc-200 bg-white">{hits.map(({ p, v }) => <button type="button" key={v.id} onClick={() => addItem(p, v)} className="flex w-full items-center justify-between gap-2 border-b border-zinc-100 px-3 py-2 text-start text-sm hover:bg-zinc-50"><span>{p.name}{vLabel(v, 'fr') ? ' · ' + vLabel(v, 'fr') : ''}</span><span className="tabular text-xs text-zinc-500">{money(v.price)} · {t('stock', 'مخزون')} {v.stock}</span></button>)}</div>}
+          {items.length > 0 && <div className="mt-2 space-y-1">{items.map(i => <div key={i.key} className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-1.5 text-sm"><span className="min-w-0 flex-1 truncate">{i.name}</span><input type="number" min="1" value={i.qty} onChange={e => applyItems(items.map(x => x.key === i.key ? { ...x, qty: Math.max(1, Math.floor(+e.target.value) || 1) } : x))} className="w-14 rounded-lg border border-zinc-200 px-2 py-1 text-center" /><span className="tabular w-24 text-end">{money(i.qty * i.price)}</span><button type="button" onClick={() => applyItems(items.filter(x => x.key !== i.key))} className="text-rose-600">✕</button></div>)}</div>}
+        </Field>
         <Field label={t('Produits (150 caractères max)', 'المنتجات (150 حرفاً كحد أقصى)')}><Input value={f.product_list} maxLength={150} onChange={e => set({ product_list: e.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label={t('Montant à encaisser (DA)', 'المبلغ عند التسليم')}><Input type="number" min="0" max="150000" value={f.price} onChange={e => set({ price: e.target.value })} /></Field>
