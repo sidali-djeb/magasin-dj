@@ -90,6 +90,7 @@ const clampN = (v, a, b, d) => { v = Math.round(Number(v)); return Number.isFini
 const shopLogo = small => SHOP.logo || (small ? LOGO_WORD : LOGO_EMB);
 const shopHeadA4 = () => `<div style="display:flex;align-items:center;gap:10px;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px">${SHOP.showLogo ? `<img src="${shopLogo(false)}" style="height:48px;max-width:160px;object-fit:contain">` : ''}${SHOP.showName ? `<b style="font-size:16px;letter-spacing:1px">${escH(SHOP.name)}</b>` : ''}${SHOP.showAddress && (SHOP.address || SHOP.phone) ? `<span style="margin-inline-start:auto;font-size:11px;color:#555">${escH([SHOP.address, SHOP.phone].filter(Boolean).join(' · '))}</span>` : ''}</div>`;
 const today = () => new Date().toISOString().slice(0, 10);
+const fdt = iso => { if (!iso) return ''; const d = new Date(iso); return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
 const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 const uid = (p = '') => p + Math.random().toString(36).slice(2, 8);
 const pad = (n, l = 5) => String(n).padStart(l, '0');
@@ -219,7 +220,7 @@ async function loadAll(role) {
     cashiers: cashRows.map(c => ({ id: c.id, parentId: c.parent_id, name: c.name, active: c.active })),
     sales: sales.map(x => ({
       exchangeOf: x.exchange_of || null, exchangeCredit: Number(x.exchange_credit || 0), returns: retBySale[x.id] || [], createdAt: x.created_at,
-      id: x.id, ref: x.ref, date: x.created_at.slice(0, 10), channel: x.channel === 'web' ? 'Web' : 'POS', clientId: x.client_id,
+      id: x.id, ref: x.ref, date: x.created_at.slice(0, 10), dt: fdt(x.created_at), channel: x.channel === 'web' ? 'Web' : 'POS', clientId: x.client_id,
       clientName: cname[x.client_id] || 'Client de passage',
       sellerId: x.channel === 'pos' ? x.seller_id : null, cashierId: x.cashier_id || null, cashierName: cashName[x.cashier_id] || '', sellerName: x.channel === 'pos' ? (cashName[x.cashier_id] || staffName[x.seller_id] || '') : '',
       lines: (x.sale_items || []).map(i => ({ id: i.id, pid: i.product_id, vid: i.variant_id, name: i.name, ar: i.name_ar || i.name, qty: i.qty, price: Number(i.unit_price) })),
@@ -227,7 +228,7 @@ async function loadAll(role) {
       pointsUsed: x.points_used, pointsDisc: Number(x.points_discount), pointsEarned: x.points_earned, total: Number(x.total), tier: cap(x.tier), pay: x.payment_method || '',
     })),
     purchases: pos.map(x => ({
-      id: x.id, ref: x.ref, supplierId: x.supplier_id, date: x.created_at.slice(0, 10), expected: x.expected_date || '—', status: PO_FROM[x.status],
+      id: x.id, ref: x.ref, supplierId: x.supplier_id, date: x.created_at.slice(0, 10), dt: fdt(x.created_at), expected: x.expected_date || '—', status: PO_FROM[x.status],
       lines: (x.purchase_order_items || []).map(i => ({ id: i.id, pid: i.product_id, vid: i.variant_id, qty: i.qty, received: i.received_qty, cost: Number(i.unit_cost) })),
     })),
     vouchers: vs.map(v => ({ id: v.id, code: v.code, kind: v.kind, type: v.discount_type, value: Number(v.value), minTotal: Number(v.min_total), expires: v.expires_at, limit: v.usage_limit, used: v.used_count, active: v.active })),
@@ -801,7 +802,7 @@ function printTicket(sale, money, t, lang) {
     @page{size:${SHOP.ticketW}mm auto;margin:3mm}body{font:${SHOP.ticketFont}px/1.35 monospace;width:${SHOP.ticketW - 6}mm;margin:0;color:#000}
     h1{font-size:${SHOP.ticketFont + 4}px;text-align:center;margin:0 0 2px}.c{text-align:center}table{width:100%;border-collapse:collapse}td{padding:1px 0;vertical-align:top}.r{text-align:end;white-space:nowrap}
     hr{border:0;border-top:1px dashed #000;margin:5px 0}.tot td{font-size:${SHOP.ticketFont + 2}px;font-weight:bold}</style></head><body>
-    ${SHOP.showLogo ? `<div class="c"><img src="${shopLogo(true)}" style="max-height:46px;max-width:100%"></div>` : ''}${SHOP.showName ? `<h1>${escH(SHOP.name)}</h1>` : ''}${SHOP.showAddress && SHOP.address ? `<div class="c">${escH(SHOP.address)}</div>` : ''}${SHOP.showAddress && SHOP.phone ? `<div class="c">${escH(SHOP.phone)}</div>` : ''}<div class="c">${escH(sale.date)}</div><div class="c">${escH(sale.ref)}</div>${sale.clientName ? `<div class="c">${escH(sale.clientName)}</div>` : ''}<hr>
+    ${SHOP.showLogo ? `<div class="c"><img src="${shopLogo(true)}" style="max-height:46px;max-width:100%"></div>` : ''}${SHOP.showName ? `<h1>${escH(SHOP.name)}</h1>` : ''}${SHOP.showAddress && SHOP.address ? `<div class="c">${escH(SHOP.address)}</div>` : ''}${SHOP.showAddress && SHOP.phone ? `<div class="c">${escH(SHOP.phone)}</div>` : ''}<div class="c">${escH(sale.dt || sale.date)}</div><div class="c">${escH(sale.ref)}</div>${sale.clientName ? `<div class="c">${escH(sale.clientName)}</div>` : ''}<hr>
     <table>${rows}</table><hr><table>
     ${sale.exchangeCredit > 0 ? `<tr><td colspan="2"><b>${escH(t('Articles repris (échange)', 'قطع مرجعة (استبدال)'))}</b></td></tr>${(sale.returns || []).map(r => `<tr><td>${r.qty} x ${escH(ar ? r.ar : r.name)}</td><td class="r">-${escH(money(r.qty * r.credit))}</td></tr>`).join('')}` : ''}
     ${sale.sellerName ? ln(t('Vendeur', 'البائع'), sale.sellerName) : ''}
@@ -860,10 +861,10 @@ function printHTML(html) {
 const a4css = () => `@page{size:A4;margin:${SHOP.a4Margin}mm}body{font:12px/1.4 Arial,sans-serif;color:#000}h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:14px 0 4px}table{width:100%;border-collapse:collapse;margin-top:6px}th,td{border:1px solid #999;padding:4px 6px;text-align:left}th{background:#eee}.r{text-align:right}.muted{color:#555}`;
 function ReceiptModal({ sale, onClose }) {
   const { t, money, lang, toast } = useApp();
-  const txt = [`${SHOP.name} — ${sale.ref}`, sale.date, sale.clientName, '', ...sale.lines.map(l => `${l.qty} x ${lang === 'ar' ? l.ar : l.name} = ${money(l.qty * l.price)}`), '', `${t('Sous-total', 'المجموع الفرعي')}: ${money(sale.subtotal)}`, sale.tierDisc ? `${t('Remise palier', 'خصم الفئة')}: -${money(sale.tierDisc)}` : '', sale.voucherDisc ? `${t('Bon', 'قسيمة')} ${sale.voucher}: -${money(sale.voucherDisc)}` : '', sale.pointsDisc ? `${t('Points utilisés', 'نقاط مستعملة')}: -${money(sale.pointsDisc)}` : '', sale.exchangeCredit ? `${t('Avoir échange', 'رصيد الاستبدال')}: -${money(sale.exchangeCredit)}` : '', `${t('TOTAL', 'الإجمالي')}: ${money(sale.total)}`, sale.pointsEarned ? `${t('Points gagnés', 'نقاط مكتسبة')}: +${sale.pointsEarned}` : ''].filter(x => x !== '').join('\n');
+  const txt = [`${SHOP.name} — ${sale.ref}`, sale.dt || sale.date, sale.clientName, '', ...sale.lines.map(l => `${l.qty} x ${lang === 'ar' ? l.ar : l.name} = ${money(l.qty * l.price)}`), '', `${t('Sous-total', 'المجموع الفرعي')}: ${money(sale.subtotal)}`, sale.tierDisc ? `${t('Remise palier', 'خصم الفئة')}: -${money(sale.tierDisc)}` : '', sale.voucherDisc ? `${t('Bon', 'قسيمة')} ${sale.voucher}: -${money(sale.voucherDisc)}` : '', sale.pointsDisc ? `${t('Points utilisés', 'نقاط مستعملة')}: -${money(sale.pointsDisc)}` : '', sale.exchangeCredit ? `${t('Avoir échange', 'رصيد الاستبدال')}: -${money(sale.exchangeCredit)}` : '', `${t('TOTAL', 'الإجمالي')}: ${money(sale.total)}`, sale.pointsEarned ? `${t('Points gagnés', 'نقاط مكتسبة')}: +${sale.pointsEarned}` : ''].filter(x => x !== '').join('\n');
   return (
     <Modal title={`${sale.exchangeOf ? t('Échange', 'استبدال') : t('Reçu', 'إيصال')} ${sale.ref}`} onClose={onClose}>
-      <div className="mb-4 flex items-center justify-between text-sm text-zinc-500"><span>{sale.date}</span><Badge tone={sale.channel === 'Web' ? 'blue' : 'dark'}>{sale.channel === 'Web' ? t('Site web', 'الموقع') : t('Magasin', 'المتجر')}</Badge></div>
+      <div className="mb-4 flex items-center justify-between text-sm text-zinc-500"><span>{sale.dt || sale.date}</span><Badge tone={sale.channel === 'Web' ? 'blue' : 'dark'}>{sale.channel === 'Web' ? t('Site web', 'الموقع') : t('Magasin', 'المتجر')}</Badge></div>
       <div className="mb-4 text-sm font-medium">{sale.clientName}</div>
       <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-100">
         {sale.lines.map((l, i) => <div key={i} className="flex justify-between px-3 py-2 text-sm"><span>{l.qty} × {lang === 'ar' ? l.ar : l.name}</span><span className="tabular">{money(l.qty * l.price)}</span></div>)}
@@ -919,7 +920,7 @@ function SalesTable({ rows, onOpen }) {
             return (
               <tr key={s.id} onClick={() => onOpen && onOpen(s)} className="cursor-pointer transition hover:bg-zinc-50">
                 <td className="px-4 py-3 font-mono text-xs font-semibold">{s.ref}{s.exchangeOf && <Badge tone="amber"> {t('Échange', 'استبدال')}</Badge>}</td>
-                <td className="tabular px-4 py-3 text-zinc-600">{s.date}</td>
+                <td className="tabular whitespace-nowrap px-4 py-3 text-zinc-600">{s.dt || s.date}</td>
                 <td className="px-4 py-3"><Badge tone={s.channel === 'Web' ? 'blue' : 'dark'}>{s.channel === 'Web' ? t('Web', 'ويب') : t('Magasin', 'المتجر')}</Badge>{s.pay && <Badge tone={s.pay === 'tpe' ? 'violet' : 'green'}> {s.pay === 'tpe' ? 'TPE' : t('Espèces', 'نقداً')}</Badge>}</td>
                 <td className="px-4 py-3">{s.clientName}</td>
                 {rows.some(r => r.sellerName) && <td className="px-4 py-3 text-zinc-600">{s.sellerName || '—'}</td>}
@@ -1738,7 +1739,7 @@ function Achats() {
                   <tr key={po.id} className="transition hover:bg-zinc-50">
                     <td className="px-4 py-3 font-mono text-xs font-semibold">{po.ref}</td>
                     <td className="px-4 py-3">{supName(po.supplierId)}</td>
-                    <td className="tabular px-4 py-3 text-zinc-600">{po.date}</td>
+                    <td className="tabular whitespace-nowrap px-4 py-3 text-zinc-600">{po.dt || po.date}</td>
                     <td className="tabular px-4 py-3 text-zinc-600">{po.expected}</td>
                     <td className="tabular px-4 py-3">{rec} / {qty}</td>
                     <td className="tabular px-4 py-3 font-medium">{money(po.lines.reduce((s, l) => s + lineTotal(l), 0))}</td>
@@ -2217,7 +2218,7 @@ function ExchangePanel({ saleId, setSaleId, ret, setRet }) {
       <div className="mb-2 text-xs font-semibold text-amber-900">{t('1. Retrouver la vente d’origine (ticket)', '1. ابحث عن عملية البيع الأصلية (التذكرة)')}</div>
       <div className="relative"><Icon n="search" s={15} className="absolute start-3 top-2.5 text-zinc-400" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder={t('N° de ticket (V-…), client ou article', 'رقم التذكرة (V-…) أو الزبون أو القطعة')} className="ps-9 bg-white" /></div>
       <div className="mt-2 max-h-52 space-y-1 overflow-auto">
-        {shown.map(x => <button key={x.id} type="button" onClick={() => { setSaleId(x.id); setRet({}); }} className="flex w-full items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-start text-xs ring-1 ring-zinc-200 hover:ring-zinc-400"><span className="min-w-0"><span className="font-mono font-semibold">{x.ref}</span> <span className="text-zinc-500">· {x.date} · {x.clientName}</span><span className="block truncate text-zinc-500">{x.lines.map(l => l.name).join(', ')}</span></span><span className="tabular shrink-0 font-semibold">{money(x.total)}</span></button>)}
+        {shown.map(x => <button key={x.id} type="button" onClick={() => { setSaleId(x.id); setRet({}); }} className="flex w-full items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-start text-xs ring-1 ring-zinc-200 hover:ring-zinc-400"><span className="min-w-0"><span className="font-mono font-semibold">{x.ref}</span> <span className="text-zinc-500">· {x.dt || x.date} · {x.clientName}</span><span className="block truncate text-zinc-500">{x.lines.map(l => l.name).join(', ')}</span></span><span className="tabular shrink-0 font-semibold">{money(x.total)}</span></button>)}
         {shown.length === 0 && <div className="py-3 text-center text-xs text-zinc-500">{t('Aucune vente trouvée', 'لا توجد عملية بيع')}</div>}
       </div>
     </div>);
@@ -2225,7 +2226,7 @@ function ExchangePanel({ saleId, setSaleId, ret, setRet }) {
   const age = Math.floor((Date.now() - new Date(sale.createdAt || sale.date).getTime()) / 86400000);
   return (
     <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
-      <div className="mb-2 flex items-center justify-between gap-2 text-xs"><span className="font-semibold text-amber-900">{t('Vente d’origine', 'البيع الأصلي')} : <span className="font-mono">{sale.ref}</span> · {sale.date}</span><button type="button" onClick={() => { setSaleId(''); setRet({}); }} className="text-zinc-500 underline">{t('changer', 'تغيير')}</button></div>
+      <div className="mb-2 flex items-center justify-between gap-2 text-xs"><span className="font-semibold text-amber-900">{t('Vente d’origine', 'البيع الأصلي')} : <span className="font-mono">{sale.ref}</span> · {sale.dt || sale.date}</span><button type="button" onClick={() => { setSaleId(''); setRet({}); }} className="text-zinc-500 underline">{t('changer', 'تغيير')}</button></div>
       {age > EXCHANGE_DAYS && <div className="mb-2 rounded-lg bg-white px-2 py-1 text-[11px] text-rose-700">{t(`Attention : vente de ${age} jours (délai habituel ${EXCHANGE_DAYS} jours)`, `تنبيه: عملية بيع منذ ${age} يوماً (المدة المعتادة ${EXCHANGE_DAYS} أيام)`)}</div>}
       <div className="mb-1 text-xs font-semibold text-amber-900">{t('2. Articles repris (rendus par le client)', '2. القطع المرجعة (من الزبون)')}</div>
       <div className="space-y-1.5">
@@ -2613,7 +2614,7 @@ function MesPoints() {
           <Card className="p-5">
             <h2 className="mb-3 font-semibold">{t('Historique d’achats', 'سجل المشتريات')}</h2>
             <div className="divide-y divide-zinc-100">
-              {hist.slice(0, 8).map(s => <div key={s.id} className="flex items-center gap-3 py-3 text-sm"><Icon n="receipt" s={16} className="text-zinc-400" /><div className="flex-1"><div className="font-medium">{s.ref} · {s.channel === 'Web' ? t('Site web', 'الموقع') : t('Magasin', 'المتجر')}</div><div className="text-xs text-zinc-500">{s.date}</div></div><div className="text-end"><div className="tabular font-semibold">{money(s.total)}</div>{s.pointsEarned > 0 && <div className="tabular text-xs text-violet-700">+{s.pointsEarned} pts</div>}</div></div>)}
+              {hist.slice(0, 8).map(s => <div key={s.id} className="flex items-center gap-3 py-3 text-sm"><Icon n="receipt" s={16} className="text-zinc-400" /><div className="flex-1"><div className="font-medium">{s.ref} · {s.channel === 'Web' ? t('Site web', 'الموقع') : t('Magasin', 'المتجر')}</div><div className="text-xs text-zinc-500">{s.dt || s.date}</div></div><div className="text-end"><div className="tabular font-semibold">{money(s.total)}</div>{s.pointsEarned > 0 && <div className="tabular text-xs text-violet-700">+{s.pointsEarned} pts</div>}</div></div>)}
               {hist.length === 0 && <div className="py-6 text-center text-sm text-zinc-400">{t('Aucun achat pour le moment', 'لا توجد مشتريات بعد')}</div>}
             </div>
           </Card>
@@ -2646,7 +2647,7 @@ function Fournisseur({ mode }) {
           {pos.map(po => (
             <Card key={po.id} className="p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div><div className="font-mono text-sm font-bold">{po.ref}</div><div className="text-xs text-zinc-500">{t('Émise le', 'صدر في')} {po.date} · {t('Livraison prévue', 'التسليم المتوقع')} <span className="tabular">{po.expected}</span></div></div>
+                <div><div className="font-mono text-sm font-bold">{po.ref}</div><div className="text-xs text-zinc-500">{t('Émise le', 'صدر في')} {po.dt || po.date} · {t('Livraison prévue', 'التسليم المتوقع')} <span className="tabular">{po.expected}</span></div></div>
                 <StatusBadge status={po.status} />
               </div>
               <div className="my-5"><Timeline status={po.status} /></div>
