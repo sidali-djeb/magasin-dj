@@ -145,6 +145,7 @@ const ERR = {
   STOPDESK_REQUIRED: ['Choisissez le bureau Stop Desk', 'اختر مكتب الاستلام'],
   NAME_REQUIRED: ['Nom du client requis', 'اسم الزبون مطلوب'], PHONE_INVALID: ['Téléphone invalide (ex. 0555123456)', 'رقم هاتف غير صالح'],
   DEST_REQUIRED: ['Wilaya et commune requises', 'الولاية والبلدية مطلوبتان'], AMOUNT_LIMIT: ['Montant : 0 à 150 000 DA', 'المبلغ: من 0 إلى 150000'],
+  NOT_CONFIRMED: ['Confirmez d’abord la commande (statut Confirmée).', 'أكّد الطلبية أولاً.'],
   ALREADY_SENT: ['Ce colis est déjà envoyé à Yalidine', 'الطرد أُرسل بالفعل'], ALREADY_DELIVERED: ['Colis déjà livré : annulation impossible', 'الطرد مسلّم'],
   BAD_STATUS: ['Statut invalide', 'حالة غير صالحة'],
   NOT_RETURNED: ['Ce colis n’est pas marqué « Retourné »', 'الطرد غير مرتجع'], ALREADY_RESTOCKED: ['Déjà remis en stock', 'أُعيد للمخزون من قبل'], NO_SALE: ['Aucune vente liée à ce colis : rien à remettre en stock', 'لا يوجد بيع مرتبط'],
@@ -3519,6 +3520,13 @@ const COMPTOIR_TABS = [
 ];
 /* ───────────────────────── Livraison (Yalidine) ───────────────────────── */
 const PRE_ST = ['draft', 'new', 'callback', 'confirmed'];
+const CALL_ST = [
+  { k: 'Nouvelle', ar: 'جديدة', tone: 'blue' }, { k: 'Pas de réponse', ar: 'لا يرد', tone: 'amber' }, { k: 'Téléphone éteint', ar: 'الهاتف مغلق', tone: 'amber' },
+  { k: 'Boîte vocale', ar: 'بريد صوتي', tone: 'amber' }, { k: 'Occupé', ar: 'مشغول', tone: 'amber' }, { k: 'À rappeler', ar: 'للاتصال لاحقاً', tone: 'amber' },
+  { k: 'Reporté par le client', ar: 'أجّله الزبون', tone: 'violet' }, { k: 'Faux numéro', ar: 'رقم خاطئ', tone: 'red' }, { k: 'Confirmée', ar: 'مؤكدة', tone: 'green' },
+  { k: 'Annulée par le client', ar: 'ألغاها الزبون', tone: 'zinc' }, { k: 'Doublon', ar: 'مكررة', tone: 'zinc' },
+];
+const callLabel = (c, lang) => lang === 'ar' ? c.ar : c.k;
 const SHIP_ST = {
   new: { fr: 'Nouvelle', ar: 'جديدة', tone: 'blue' },
   callback: { fr: 'À rappeler', ar: 'للاتصال لاحقاً', tone: 'amber' },
@@ -3741,6 +3749,7 @@ function ShipDetail({ s, onClose, onChanged, onEdit }) {
         <div className="flex flex-wrap items-end gap-2 border-t border-zinc-100 pt-3">
           {s.tracking && <Btn v="ghost" disabled={busy} onClick={() => run('sync_status', { ids: [s.id] }, t('Statut mis à jour', 'تم تحديث الحالة'))}>{t('Actualiser le statut', 'تحديث الحالة')}</Btn>}
           {s.label_url && <a href={s.label_url} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-full border border-zinc-200 bg-white px-4 py-2 text-sm font-semibold hover:bg-zinc-50">{t('Étiquette (PDF)', 'الملصق (PDF)')}</a>}
+          {!s.tracking && PRE_ST.includes(s.status) && <Select value="" className="!w-48" disabled={busy} onChange={e => { const v = e.target.value; if (!v) return; if (v === 'Annulée par le client' && !confirm(t('Annuler cette commande ?', 'إلغاء هذه الطلبية؟'))) return; run('log_call', { id: s.id, label: v }, t('Statut enregistré', 'تم تسجيل الحالة')); }}><option value="">{t('Statut d’appel…', 'حالة الاتصال…')}</option>{CALL_ST.map(c => <option key={c.k} value={c.k}>{callLabel(c, lang)}</option>)}</Select>}
           {!s.tracking && PRE_ST.includes(s.status) && <Btn v="ghost" disabled={busy} onClick={() => { onClose(); onEdit(s); }}>{t('Modifier / confirmer', 'تعديل / تأكيد')}</Btn>}
           {!s.tracking && ['draft', 'confirmed'].includes(s.status) && <Btn v="accent" disabled={busy} onClick={() => run('send_shipment', { id: s.id }, t('Colis envoyé à Yalidine', 'تم الإرسال'))}>{t('Envoyer à Yalidine', 'إرسال إلى ياليدين')}</Btn>}
           {s.status === 'returned' && s.sale_id && !s.restocked_at && <Btn v="accent" disabled={busy} onClick={() => confirm(t('Remettre les articles de ce colis en stock ?', 'إعادة قطع هذا الطرد إلى المخزون؟')) && run('restock_return', { id: s.id }, t('Articles remis en stock', 'تمت إعادة القطع إلى المخزون'))}>{t('Remettre en stock', 'إعادة إلى المخزون')}</Btn>}
@@ -3821,7 +3830,7 @@ function Livraison() {
   const load = async () => { try { setShips(await pageAll(() => sb.from('shipments').select('*').order('created_at', { ascending: false }).order('id'))); } catch (e) { toast(errText(e, t), 'err'); } finally { setLoading(false); } };
   const reloadGeo = async () => { GEO = null; try { setGeo(await loadGeo()); } catch (e) {} };
   useEffect(() => { livCall('import_web_orders').catch(() => {}).then(load); loadGeo().then(setGeo).catch(() => {}); }, []);
-  const callAct = async (id, result, okMsg) => { setBusy(true); try { await livCall('log_call', { id, result }); if (okMsg) toast(okMsg); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
+  const callAct = async (id, result, okMsg) => { setBusy(true); try { await livCall('log_call', { id, label: result }); if (okMsg) toast(okMsg); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
   const sendNow = async id => { setBusy(true); try { await livCall('send_shipment', { id }); toast(t('Colis envoyé à Yalidine', 'تم الإرسال')); await load(); } catch (e) { toast(errText(e, t), 'err'); await load(); } finally { setBusy(false); } };
   const syncAll = async () => { setBusy(true); try { const r = await livCall('sync_status'); toast(t(`${r.checked} colis vérifiés`, `تم فحص ${r.checked} طرد`)); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
   const inR = s => { const d = locDay(s.created_at); return (!from || d >= from) && (!to || d <= to); };
@@ -3863,13 +3872,11 @@ function Livraison() {
                   <td className="px-4 py-3"><div className="font-medium">{`${s.firstname} ${s.familyname}`.trim()}</div>{s.phone ? <a href={'tel:' + s.phone} className="tabular text-xs text-sky-700 underline">{s.phone}</a> : <span className="text-xs text-rose-600">{t('Téléphone manquant', 'الهاتف ناقص')}</span>}</td>
                   <td className="px-4 py-3">{s.commune_name || s.wilaya_name ? <><div>{s.commune_name || '—'}</div><div className="text-xs text-zinc-500">{s.wilaya_name || '—'}</div></> : <span className="text-xs text-amber-700">{t('À compléter', 'يجب إكماله')}</span>}</td>
                   <td className="tabular px-4 py-3 text-end font-semibold">{money(s.price)}</td>
-                  <td className="px-4 py-3"><Badge tone={si.tone}>{lang === 'ar' ? si.ar : si.fr}</Badge>{s.attempts > 0 && <div className="mt-0.5 text-[11px] text-zinc-500">{s.attempts} {t('appel(s) sans réponse', 'مكالمة بدون رد')}</div>}{s.error && <div className="mt-0.5 text-[11px] text-rose-600">{t('Refusé par Yalidine', 'رفضه ياليدين')}</div>}</td>
+                  <td className="px-4 py-3">{(() => { const cs = CALL_ST.find(x => x.k === s.last_status); return cs ? <Badge tone={cs.tone}>{callLabel(cs, lang)}</Badge> : <Badge tone={si.tone}>{lang === 'ar' ? si.ar : si.fr}</Badge>; })()}{s.attempts > 0 && <div className="mt-0.5 text-[11px] text-zinc-500">{s.attempts} {t('appel(s) sans réponse', 'مكالمة بدون رد')}</div>}{s.error && <div className="mt-0.5 text-[11px] text-rose-600">{t('Refusé par Yalidine', 'رفضه ياليدين')}</div>}</td>
                   <td className="px-4 py-3"><div className="flex flex-wrap justify-end gap-1.5">
                     <Btn v="accent" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => openEdit(s)}>{s.status === 'confirmed' ? t('Modifier', 'تعديل') : t('Confirmer', 'تأكيد')}</Btn>
                     {s.status === 'confirmed' && <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => sendNow(s.id)}><Icon n="truck" s={14} />{t('Envoyer', 'إرسال')}</Btn>}
-                    {s.status !== 'confirmed' && <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => callAct(s.id, 'no_answer', t('Noté : injoignable', 'تم التسجيل: لا يرد'))}>{t('Injoignable', 'لا يرد')}</Btn>}
-                    {s.status !== 'confirmed' && <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => callAct(s.id, 'callback', t('Noté : à rappeler', 'تم التسجيل: للاتصال لاحقاً'))}>{t('À rappeler', 'اتصل لاحقاً')}</Btn>}
-                    <Btn v="danger" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => confirm(t('Le client refuse : annuler cette commande ?', 'الزبون رفض: إلغاء الطلبية؟')) && callAct(s.id, 'refused', t('Commande annulée', 'تم إلغاء الطلبية'))}>{t('Refusée', 'رفض')}</Btn>
+                    <Select value="" className="!w-44 !py-1.5 !text-xs" disabled={busy} onChange={e => { const v = e.target.value; if (!v) return; if (v === 'Annulée par le client' && !confirm(t('Annuler cette commande ?', 'إلغاء هذه الطلبية؟'))) return; callAct(s.id, v, t('Statut enregistré', 'تم تسجيل الحالة')); }}><option value="">{t('Statut d’appel…', 'حالة الاتصال…')}</option>{CALL_ST.map(c => <option key={c.k} value={c.k}>{callLabel(c, lang)}</option>)}</Select>
                   </div></td>
                 </tr>); })}
           </tbody>
