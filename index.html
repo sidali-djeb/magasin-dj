@@ -3576,11 +3576,13 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const set = p => setF(x => ({ ...x, ...p }));
   const [items, setItems] = useState([]);
   const [q, setQ] = useState('');
+  const [addFee, setAddFee] = useState(true);
   const applyItems = arr => {
     setItems(arr);
     const tot = arr.reduce((a, i) => a + i.qty * i.price, 0);
-    set({ product_list: arr.map(i => `${i.qty}x ${i.name}`).join(', ').slice(0, 150), price: String(tot), declared: String(tot) });
+    set({ product_list: arr.map(i => `${i.qty}x ${i.name}`).join(', ').slice(0, 150), declared: String(tot) });
   };
+  const itemsTotal = items.reduce((a, i) => a + i.qty * i.price, 0);
   const addItem = (p, v) => {
     const key = v.id; const fr = vLabel(v, 'fr');
     const ex = items.find(i => i.key === key);
@@ -3607,6 +3609,11 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const deskWilayas = [...new Set(centers.map(c => c.wilaya_id))];
   const fee = feeOf(geo, wid, cid, f.desk);
   const price = Math.round(Number(f.price) || 0);
+  useEffect(() => {
+    if (!items.length) return;
+    const add = addFee && !f.free && fee ? Math.round(fee) : 0;
+    set({ price: String(itemsTotal + add) });
+  }, [itemsTotal, fee, f.free, addFee, items.length]);
   const send = async doSend => {
     const ph = String(f.phone).replace(/\D/g, '');
     if (!f.firstname.trim()) return toast(t('Nom du client requis', 'اسم الزبون مطلوب'), 'err');
@@ -3675,6 +3682,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
           <Field label={t('Hauteur (cm)', 'الارتفاع')}><Input type="number" min="1" value={f.height} onChange={e => set({ height: e.target.value })} /></Field>
         </div>
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={addFee} onChange={e => setAddFee(e.target.checked)} />{t('Ajouter les frais de livraison au montant à encaisser', 'إضافة رسوم التوصيل إلى المبلغ')}</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={f.free} onChange={e => set({ free: e.target.checked })} />{t('Livraison gratuite (à ma charge)', 'توصيل مجاني (على حسابي)')}</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={f.insurance} onChange={e => set({ insurance: e.target.checked })} />{t('Assurance', 'تأمين')}</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={f.exchange} onChange={e => set({ exchange: e.target.checked })} />{t('Échange (récupérer un article)', 'استبدال (استرجاع قطعة)')}</label>
@@ -3683,7 +3691,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
         <Field label={t('Note interne (facultatif)', 'ملاحظة داخلية')}><Input value={f.note} onChange={e => set({ note: e.target.value })} /></Field>
         <div className="rounded-2xl bg-zinc-50 p-3 text-sm">
           {fee !== null
-            ? <div className="flex flex-wrap justify-between gap-2"><span>{t('Frais de livraison Yalidine (estimation)', 'رسوم التوصيل (تقدير)')} : <b className="tabular">{money(fee)}</b></span><span>{f.free ? t('Le client paie', 'الزبون يدفع') + ' ' : t('Le client paie', 'الزبون يدفع') + ' '}<b className="tabular">{money(price + (f.free ? 0 : fee))}</b></span></div>
+            ? <div className="flex flex-wrap justify-between gap-2"><span>{t('Frais de livraison Yalidine (estimation)', 'رسوم التوصيل (تقدير)')} : <b className="tabular">{money(fee)}</b></span><span>{f.free ? t('Le client paie', 'الزبون يدفع') + ' ' : t('Le client paie', 'الزبون يدفع') + ' '}<b className="tabular">{money(price)}</b></span></div>
             : <span className="text-zinc-500">{t('Choisissez la commune pour voir les frais de livraison.', 'اختر البلدية لرؤية الرسوم')}</span>}
         </div>
         <div className="flex flex-wrap justify-end gap-2">
