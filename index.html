@@ -3600,7 +3600,8 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const wid = Number(f.wilaya_id) || 0, cid = Number(f.commune_id) || 0;
   const communes = geo.communes.filter(x => x.wilaya_id === wid && x.is_deliverable !== false);
   const commune = geo.communes.find(x => x.id === cid);
-  const centers = geo.centers.filter(x => wid && x.wilaya_id === wid).sort((a, b) => (a.commune_id === cid ? 0 : 1) - (b.commune_id === cid ? 0 : 1));
+  const centers = [...geo.centers].sort((a, b) => ((a.wilaya_id === 16 ? 0 : 1) - (b.wilaya_id === 16 ? 0 : 1)) || ((a.wilaya_id || 0) - (b.wilaya_id || 0)) || String(a.commune_name || '').localeCompare(String(b.commune_name || '')) || String(a.name || '').localeCompare(String(b.name || '')));
+  const deskWilayas = [...new Set(centers.map(c => c.wilaya_id))];
   const fee = feeOf(geo, wid, cid, f.desk);
   const price = Math.round(Number(f.price) || 0);
   const send = async doSend => {
@@ -3628,28 +3629,27 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   return (
     <Modal wide title={edit ? t(`Commande ${edit.ref} : vérifier et confirmer`, `الطلبية ${edit.ref}: تحقق وأكّد`) : t('Nouveau colis Yalidine', 'طرد ياليدين جديد')} onClose={onClose}>
       <div className="space-y-4">
-        {!edit && <Field label={t('Vente liée (facultatif : remplit les champs)', 'بيع مرتبط (اختياري)')}>
-          <Select value={f.sale_id} onChange={e => pickSale(e.target.value)}><option value="">—</option>{sales.map(s => <option key={s.id} value={s.id}>{s.ref} · {s.clientName} · {money(s.total)}</option>)}</Select>
-        </Field>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('Prénom', 'الاسم')}><Input value={f.firstname} onChange={e => set({ firstname: e.target.value })} /></Field>
           <Field label={t('Nom', 'اللقب')}><Input value={f.familyname} onChange={e => set({ familyname: e.target.value })} /></Field>
           <Field label={t('Téléphone', 'الهاتف')}><Input inputMode="tel" value={f.phone} onChange={e => set({ phone: e.target.value })} placeholder="0555123456" /></Field>
           <Field label={t('Téléphone 2 (facultatif)', 'هاتف ثان (اختياري)')}><Input inputMode="tel" value={f.phone2} onChange={e => set({ phone2: e.target.value })} /></Field>
-          <Field label={t('Wilaya', 'الولاية')}><Select value={f.wilaya_id} onChange={e => set({ wilaya_id: e.target.value, commune_id: '', stopdesk_id: '' })}><option value="">—</option>{geo.wilayas.map(w => <option key={w.id} value={w.id}>{String(w.id).padStart(2, '0')} · {w.name}</option>)}</Select></Field>
-          <Field label={t('Commune', 'البلدية')}><Select value={f.commune_id} onChange={e => set({ commune_id: e.target.value, stopdesk_id: '' })} disabled={!wid}><option value="">—</option>{communes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
         </div>
         <div>
           <span className="mb-1 block text-xs font-medium text-zinc-500">{t('Mode de livraison', 'نوع التوصيل')}</span>
           <div className="flex gap-2">
-            <button type="button" onClick={() => set({ desk: false, stopdesk_id: '' })} className={`rounded-full px-4 py-2 text-sm font-semibold ${!f.desk ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'}`}>{t('À domicile', 'للمنزل')}</button>
-            <button type="button" onClick={() => set({ desk: true })} className={`rounded-full px-4 py-2 text-sm font-semibold ${f.desk ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'}`}>{t('Stop Desk (bureau)', 'مكتب الاستلام')}</button>
+            <button type="button" onClick={() => set({ desk: false, stopdesk_id: '', wilaya_id: '', commune_id: '' })} className={`rounded-full px-4 py-2 text-sm font-semibold ${!f.desk ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'}`}>{t('À domicile', 'للمنزل')}</button>
+            <button type="button" onClick={() => set({ desk: true, stopdesk_id: '', wilaya_id: '', commune_id: '' })} className={`rounded-full px-4 py-2 text-sm font-semibold ${f.desk ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'}`}>{t('Stop Desk (bureau)', 'مكتب الاستلام')}</button>
           </div>
         </div>
-        {f.desk && <Field label={t('Bureau Stop Desk', 'مكتب الاستلام')}>
-          <Select value={f.stopdesk_id} onChange={e => { const ce = centers.find(x => String(x.center_id) === e.target.value); set({ stopdesk_id: e.target.value, ...(ce && ce.commune_id ? { commune_id: String(ce.commune_id) } : {}) }); }}><option value="">—</option>{centers.map(c => <option key={c.center_id} value={c.center_id}>{c.name}{c.commune_name ? ' · ' + c.commune_name : ''}</option>)}</Select>
-          {wid > 0 && !centers.length && <span className="mt-1 block text-xs text-rose-600">{t('Aucun bureau dans cette wilaya : choisissez « À domicile ».', 'لا يوجد مكتب في هذه الولاية')}</span>}
+        {f.desk && <Field label={t('Bureau Stop Desk (tous les bureaux, Alger en premier)', 'مكتب الاستلام (كل المكاتب، الجزائر أولاً)')}>
+          <Select value={f.stopdesk_id} onChange={e => { const ce = centers.find(x => String(x.center_id) === e.target.value); set(ce ? { stopdesk_id: String(ce.center_id), wilaya_id: String(ce.wilaya_id || ''), commune_id: String(ce.commune_id || '') } : { stopdesk_id: '', wilaya_id: '', commune_id: '' }); }}><option value="">—</option>{deskWilayas.map(w => <optgroup key={w} label={(String(w).padStart(2, '0')) + ' · ' + ((geo.wilayas.find(x => x.id === w) || {}).name || (centers.find(c => c.wilaya_id === w) || {}).wilaya_name || '')}>{centers.filter(c => c.wilaya_id === w).map(c => <option key={c.center_id} value={c.center_id}>{c.name}{c.commune_name ? ' · ' + c.commune_name : ''}</option>)}</optgroup>)}</Select>
+          {commune && <span className="mt-1 block text-xs text-zinc-500">{t('Destination', 'الوجهة')} : {commune.name} ({commune.wilaya_name || ''})</span>}
         </Field>}
+        {!f.desk && <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('Wilaya', 'الولاية')}><Select value={f.wilaya_id} onChange={e => set({ wilaya_id: e.target.value, commune_id: '', stopdesk_id: '' })}><option value="">—</option>{geo.wilayas.map(w => <option key={w.id} value={w.id}>{String(w.id).padStart(2, '0')} · {w.name}</option>)}</Select></Field>
+          <Field label={t('Commune', 'البلدية')}><Select value={f.commune_id} onChange={e => set({ commune_id: e.target.value, stopdesk_id: '' })} disabled={!wid}><option value="">—</option>{communes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+        </div>}
         <Field label={t('Adresse', 'العنوان')}><Input value={f.address} onChange={e => set({ address: e.target.value })} /></Field>
         <Field label={t('Produits de la plateforme', 'منتجات المنصة')}>
           <Input value={q} placeholder={t('Rechercher un produit (nom, SKU, couleur, taille)…', 'ابحث عن منتج…')} onChange={e => setQ(e.target.value)} />
