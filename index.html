@@ -154,6 +154,7 @@ const ERR = {
 const errText = (e, t) => {
   const m = String((e && (e.message || e.details)) || e);
   if (/^(YALIDINE_ERROR|CANNOT_CANCEL_REMOTE)/.test(m)) return 'Yalidine : ' + m.replace(/^[A-Z_]+:\s*/, '');
+  if (/INSUFFICIENT_STOCK/.test(m)) return t('Stock insuffisant : ', 'المخزون غير كاف: ') + m.replace(/^.*INSUFFICIENT_STOCK:\s*/, '');
   const k = Object.keys(ERR).find(x => m.includes(x));
   if (k) return t(ERR[k][0], ERR[k][1]);
   if (/duplicate key|unique constraint/i.test(m)) return t('Un SKU (ou une combinaison couleur/taille) est déjà utilisé par une autre variante ou un autre produit. Changez le SKU.', 'الرمز (SKU) مستخدم بالفعل في متغير أو منتج آخر. غيّر الرمز.');
@@ -3582,7 +3583,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
   const set = p => setF(x => ({ ...x, ...p }));
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useState(() => (edit && Array.isArray(edit.items) ? edit.items.map(i => ({ key: i.variant_id, pid: i.product_id, name: i.name, qty: i.qty, price: i.price })) : []));
   const [q, setQ] = useState('');
   const [addFee, setAddFee] = useState(true);
   const applyItems = arr => {
@@ -3594,7 +3595,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const addItem = (p, v) => {
     const key = v.id; const fr = vLabel(v, 'fr');
     const ex = items.find(i => i.key === key);
-    applyItems(ex ? items.map(i => i.key === key ? { ...i, qty: i.qty + 1 } : i) : [...items, { key, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]);
+    applyItems(ex ? items.map(i => i.key === key ? { ...i, qty: i.qty + 1 } : i) : [...items, { key, pid: p.id, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]);
     setQ('');
   };
   const nq = nz(q);
@@ -3636,7 +3637,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
       const shipBody = {
         sale_id: f.sale_id || null, firstname: f.firstname, familyname: f.familyname, phone: ph, phone2: f.phone2, wilaya_id: wid, wilaya_name: w.name, commune_name: commune.name, address: (desk ? (desk.address || desk.name || '') : f.address),
         is_stopdesk: f.desk, stopdesk_id: desk ? desk.center_id : null, stopdesk_name: desk ? desk.name : null, product_list: f.product_list, price, declared_value: Math.round(Number(f.declared) || price), delivery_fee: fee,
-        freeshipping: f.free, do_insurance: f.insurance, has_exchange: f.exchange, product_to_collect: f.collect, weight: Number(f.weight) || 1, length: Number(f.length) || 10, width: Number(f.width) || 10, height: Number(f.height) || 10, note: f.note, send: doSend };
+        items: items.map(i => ({ variant_id: i.key, product_id: i.pid, qty: i.qty, price: i.price, name: i.name })), freeshipping: f.free, do_insurance: f.insurance, has_exchange: f.exchange, product_to_collect: f.collect, weight: Number(f.weight) || 1, length: Number(f.length) || 10, width: Number(f.width) || 10, height: Number(f.height) || 10, note: f.note, send: doSend };
       const r = edit ? await livCall('update_shipment', { id: edit.id, shipment: shipBody, send: doSend, confirm: true }) : await livCall('create_shipment', { shipment: shipBody });
       if (r.sent) toast(t(`Colis envoyé à Yalidine · suivi ${r.tracking}`, `تم إرسال الطرد · التتبع ${r.tracking}`));
       else if (r.error) toast(t('Commande enregistrée, mais Yalidine a refusé : ', 'حُفظت الطلبية لكن ياليدين رفض: ') + errText(new Error(r.error), t), 'err');
