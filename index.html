@@ -3531,6 +3531,8 @@ const SHIP_ST = {
   returned: { fr: 'Retourné', ar: 'مرتجع', tone: 'red' },
   cancelled: { fr: 'Annulé', ar: 'ملغى', tone: 'zinc' },
 };
+const YAL_STATUSES = ['En préparation', 'Prêt à expédier', 'Ramassé', 'Transfert', 'Expédié', 'Centre', 'En localisation', 'Vers Wilaya', 'Reçu à Wilaya', 'En attente du client', 'Sorti en livraison', 'Tentative échouée', 'Echèc livraison', 'En alerte', 'Alerte résolue', 'Livré', 'Retour vers vendeur', 'Retour reçu', 'Annulé'];
+const nowLocalInput = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 const nz = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const livCall = async (action, body = {}) => {
   const { data } = await sb.auth.getSession();
@@ -3642,10 +3644,14 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
             <button type="button" onClick={() => set({ desk: true, stopdesk_id: '', wilaya_id: '', commune_id: '' })} className={`rounded-full px-4 py-2 text-sm font-semibold ${f.desk ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700'}`}>{t('Stop Desk (bureau)', 'مكتب الاستلام')}</button>
           </div>
         </div>
-        {f.desk && <Field label={t('Bureau Stop Desk (tous les bureaux, Alger en premier)', 'مكتب الاستلام (كل المكاتب، الجزائر أولاً)')}>
-          <Select value={f.stopdesk_id} onChange={e => { const ce = centers.find(x => String(x.center_id) === e.target.value); set(ce ? { stopdesk_id: String(ce.center_id), wilaya_id: String(ce.wilaya_id || ''), commune_id: String(ce.commune_id || '') } : { stopdesk_id: '', wilaya_id: '', commune_id: '' }); }}><option value="">—</option>{deskWilayas.map(w => <optgroup key={w} label={(String(w).padStart(2, '0')) + ' · ' + ((geo.wilayas.find(x => x.id === w) || {}).name || (centers.find(c => c.wilaya_id === w) || {}).wilaya_name || '')}>{centers.filter(c => c.wilaya_id === w).map(c => <option key={c.center_id} value={c.center_id}>{c.name}{c.commune_name ? ' · ' + c.commune_name : ''}</option>)}</optgroup>)}</Select>
-          {commune && <span className="mt-1 block text-xs text-zinc-500">{t('Destination', 'الوجهة')} : {commune.name} ({commune.wilaya_name || ''})</span>}
-        </Field>}
+        {f.desk && <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('Wilaya', 'الولاية')}><Select value={f.wilaya_id} onChange={e => set({ wilaya_id: e.target.value, commune_id: '', stopdesk_id: '' })}><option value="">—</option>{geo.wilayas.map(w => <option key={w.id} value={w.id}>{String(w.id).padStart(2, '0')} · {w.name}</option>)}</Select></Field>
+          <Field label={t('Bureau Stop Desk', 'مكتب الاستلام')}>
+            <Select value={f.stopdesk_id} disabled={!wid} onChange={e => { const ce = centers.find(x => String(x.center_id) === e.target.value); set(ce ? { stopdesk_id: String(ce.center_id), commune_id: String(ce.commune_id || '') } : { stopdesk_id: '', commune_id: '' }); }}><option value="">—</option>{centers.filter(c => c.wilaya_id === wid).map(c => <option key={c.center_id} value={c.center_id}>{c.name}{c.commune_name ? ' · ' + c.commune_name : ''}</option>)}</Select>
+            {wid > 0 && !centers.some(c => c.wilaya_id === wid) && <span className="mt-1 block text-xs text-rose-600">{t('Aucun bureau dans cette wilaya : choisissez « À domicile ».', 'لا يوجد مكتب في هذه الولاية')}</span>}
+            {commune && <span className="mt-1 block text-xs text-zinc-500">{t('Destination', 'الوجهة')} : {commune.name}</span>}
+          </Field>
+        </div>}
         {!f.desk && <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('Wilaya', 'الولاية')}><Select value={f.wilaya_id} onChange={e => set({ wilaya_id: e.target.value, commune_id: '', stopdesk_id: '' })}><option value="">—</option>{geo.wilayas.map(w => <option key={w.id} value={w.id}>{String(w.id).padStart(2, '0')} · {w.name}</option>)}</Select></Field>
           <Field label={t('Commune', 'البلدية')}><Select value={f.commune_id} onChange={e => set({ commune_id: e.target.value, stopdesk_id: '' })} disabled={!wid}><option value="">—</option>{communes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
@@ -3693,6 +3699,7 @@ function ShipDetail({ s, onClose, onChanged, onEdit }) {
   const [ev, setEv] = useState(null);
   const [busy, setBusy] = useState(false);
   const [stSel, setStSel] = useState('');
+  const [stAt, setStAt] = useState(nowLocalInput);
   useEffect(() => { sb.from('shipment_events').select('*').eq('shipment_id', s.id).order('at').then(r => setEv(r.data || [])); }, [s.id, s.status, s.last_status]);
   const run = async (action, body, ok) => { setBusy(true); try { await livCall(action, body); if (ok) toast(ok); await onChanged(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
   const stInfo = SHIP_ST[s.status] || SHIP_ST.draft;
@@ -3734,8 +3741,9 @@ function ShipDetail({ s, onClose, onChanged, onEdit }) {
           {s.status === 'draft' && <Btn v="danger" disabled={busy} onClick={() => confirm(t('Supprimer ce brouillon ?', 'حذف المسودة؟')) && run('delete_draft', { id: s.id }, t('Brouillon supprimé', 'تم الحذف')).then(onClose)}>{t('Supprimer', 'حذف')}</Btn>}
         </div>
         {s.status !== 'cancelled' && !PRE_ST.includes(s.status) && <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-zinc-50 p-3">
-          <Field label={t('Corriger le statut à la main', 'تصحيح الحالة يدوياً')}><Select value={stSel} onChange={e => setStSel(e.target.value)} className="!w-56"><option value="">—</option>{['preparation', 'transit', 'out_for_delivery', 'delivered', 'failed', 'returned'].map(k => <option key={k} value={k}>{lang === 'ar' ? SHIP_ST[k].ar : SHIP_ST[k].fr}</option>)}</Select></Field>
-          <Btn v="ghost" disabled={busy || !stSel} onClick={() => run('mark_status', { id: s.id, status: stSel }, t('Statut corrigé', 'تم تصحيح الحالة')).then(() => setStSel(''))}>{t('Appliquer', 'تطبيق')}</Btn>
+          <Field label={t('Changer le statut', 'تغيير الحالة')}><Select value={stSel} onChange={e => setStSel(e.target.value)} className="!w-60"><option value="">—</option>{YAL_STATUSES.map(k => <option key={k} value={k}>{k}</option>)}</Select></Field>
+          <Field label={t('Date et heure', 'التاريخ والوقت')}><Input type="datetime-local" value={stAt} onChange={e => setStAt(e.target.value)} className="!w-52" /></Field>
+          <Btn v="ghost" disabled={busy || !stSel} onClick={() => run('mark_status', { id: s.id, label: stSel, at: stAt ? new Date(stAt).toISOString() : undefined }, t('Statut enregistré', 'تم تسجيل الحالة')).then(() => { setStSel(''); setStAt(nowLocalInput()); })}>{t('Appliquer', 'تطبيق')}</Btn>
         </div>}
       </div>
     </Modal>
