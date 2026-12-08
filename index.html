@@ -191,6 +191,8 @@ async function loadAll(role) {
   }
   const exps = role === 'client' ? [] : await pageAll(() => sb.from('expenses').select('*').order('created_at', { ascending: false }).order('id'));
   const exRows = (role === 'admin' || role === 'vendeur') ? await pageAll(() => sb.from('exchange_items').select('*').order('created_at').order('id')) : [];
+  const shipRows = role === 'admin' ? await pageAll(() => sb.from('shipments').select('id,ref,sale_id,tracking,status,last_status,firstname,familyname,phone,wilaya_name,commune_name,address,is_stopdesk,stopdesk_name,price,delivery_fee,label_url,created_at').not('sale_id', 'is', null).order('created_at').order('id')).catch(() => []) : [];
+  const shipBySale = {}; shipRows.forEach(x => { shipBySale[x.sale_id] = x; });
   const retBySale = {}, retQty = {};
   exRows.forEach(e => { (retBySale[e.sale_id] = retBySale[e.sale_id] || []).push({ name: e.name, ar: e.name_ar || e.name, qty: e.qty, credit: Number(e.unit_credit) }); retQty[e.sale_item_id] = (retQty[e.sale_item_id] || 0) + e.qty; });
   const rcMap = new Map();
@@ -221,7 +223,7 @@ async function loadAll(role) {
     retQty,
     cashiers: cashRows.map(c => ({ id: c.id, parentId: c.parent_id, name: c.name, active: c.active })),
     sales: sales.map(x => ({
-      exchangeOf: x.exchange_of || null, exchangeCredit: Number(x.exchange_credit || 0), returns: retBySale[x.id] || [], createdAt: x.created_at,
+      ship: shipBySale[x.id] || null, exchangeOf: x.exchange_of || null, exchangeCredit: Number(x.exchange_credit || 0), returns: retBySale[x.id] || [], createdAt: x.created_at,
       id: x.id, ref: x.ref, date: x.created_at.slice(0, 10), dt: fdt(x.created_at), channel: x.channel === 'web' ? 'Web' : 'POS', clientId: x.client_id,
       clientName: cname[x.client_id] || 'Client de passage',
       sellerId: x.channel === 'pos' ? x.seller_id : null, cashierId: x.cashier_id || null, cashierName: cashName[x.cashier_id] || '', sellerName: x.channel === 'pos' ? (cashName[x.cashier_id] || staffName[x.seller_id] || '') : '',
@@ -868,6 +870,7 @@ function ReceiptModal({ sale, onClose }) {
     <Modal title={`${sale.exchangeOf ? t('Échange', 'استبدال') : t('Reçu', 'إيصال')} ${sale.ref}`} onClose={onClose}>
       <div className="mb-4 flex items-center justify-between text-sm text-zinc-500"><span>{sale.dt || sale.date}</span><Badge tone={sale.channel === 'Web' ? 'blue' : 'dark'}>{sale.channel === 'Web' ? t('Site web', 'الموقع') : t('Magasin', 'المتجر')}</Badge></div>
       <div className="mb-4 text-sm font-medium">{sale.clientName}</div>
+      {sale.channel === 'Web' && <div className="mb-4 rounded-xl bg-sky-50 p-3"><div className="mb-1 text-xs font-semibold text-sky-800">{t('Livraison', 'التوصيل')}</div><DeliveryInfo s={sale} /></div>}
       <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-100">
         {sale.lines.map((l, i) => <div key={i} className="flex justify-between px-3 py-2 text-sm"><span>{l.qty} × {lang === 'ar' ? l.ar : l.name}</span><span className="tabular">{money(l.qty * l.price)}</span></div>)}
       </div>
@@ -905,6 +908,34 @@ function VoucherCard({ v }) {
     </div>
   );
 }
+const deliveryOf = (s, db) => {
+  if (!s || s.channel !== 'Web') return null;
+  const c = (db.clients || []).find(x => x.id === s.clientId) || {};
+  const sh = s.ship || null;
+  return {
+    name: sh ? `${sh.firstname || ''} ${sh.familyname || ''}`.trim() : (c.name || s.clientName),
+    phone: (sh && sh.phone) || c.phone || '', wilaya: (sh && sh.wilaya_name) || c.wilaya || '', commune: (sh && sh.commune_name) || c.commune || '',
+    address: sh ? (sh.is_stopdesk ? (sh.stopdesk_name || sh.address || '') : sh.address || '') : (c.address || ''), desk: !!(sh && sh.is_stopdesk), sh,
+  };
+};
+function DeliveryInfo({ s, compact }) {
+  const { t, money, lang, db } = useApp();
+  const d = deliveryOf(s, db);
+  if (!d) return <span className="text-zinc-300">—</span>;
+  const si = d.sh ? (SHIP_ST[d.sh.status] || SHIP_ST.draft) : null;
+  return (
+    <div className="space-y-0.5 text-xs">
+      <div className="font-medium text-zinc-800">{d.name}{d.phone ? <span className="tabular font-normal text-zinc-500"> · {d.phone}</span> : null}</div>
+      <div className="text-zinc-600">{[d.commune, d.wilaya].filter(Boolean).join(', ') || t('Destination non renseignée', 'الوجهة غير محددة')}{d.desk ? ' · Stop Desk' : ''}</div>
+      {d.address && <div className="text-zinc-500">{d.address}</div>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {si ? <Badge tone={si.tone}>{d.sh.last_status && !['preparation', 'transit', 'out_for_delivery', 'failed', 'delivered', 'returned'].includes(d.sh.status) ? d.sh.last_status : (lang === 'ar' ? si.ar : si.fr)}</Badge> : <Badge tone="zinc">{t('Pas encore dans Livraison', 'لم تدخل التوصيل بعد')}</Badge>}
+        {d.sh && d.sh.tracking && <span className="tabular text-zinc-500">{d.sh.tracking}</span>}
+        {d.sh && d.sh.delivery_fee != null && <span className="text-zinc-500">{t('Livraison', 'توصيل')} {money(d.sh.delivery_fee)}</span>}
+      </div>
+    </div>
+  );
+}
 function SalesTable({ rows, onOpen }) {
   const { t, money, pn, lang, db } = useApp();
   const retQty = (db && db.retQty) || {};
@@ -914,7 +945,7 @@ function SalesTable({ rows, onOpen }) {
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>
-          {[t('Réf', 'المرجع'), t('Date', 'التاريخ'), t('Canal', 'القناة'), t('Client', 'الزبون'), ...(rows.some(r => r.sellerName) ? [t('Vendeur', 'البائع')] : []), t('Articles', 'القطع'), t('Remises', 'الخصومات'), ...(anyEx ? [t('Échange (repris → différence)', 'الاستبدال (المرجع ← الفرق)')] : []), t('Total', 'الإجمالي'), t('Points', 'النقاط')].map(h => <th key={h} className="px-4 py-3 text-start font-semibold">{h}</th>)}
+          {[t('Réf', 'المرجع'), t('Date', 'التاريخ'), t('Canal', 'القناة'), t('Client', 'الزبون'), ...(rows.some(r => r.channel === 'Web') ? [t('Livraison', 'التوصيل')] : []), ...(rows.some(r => r.sellerName) ? [t('Vendeur', 'البائع')] : []), t('Articles', 'القطع'), t('Remises', 'الخصومات'), ...(anyEx ? [t('Échange (repris → différence)', 'الاستبدال (المرجع ← الفرق)')] : []), t('Total', 'الإجمالي'), t('Points', 'النقاط')].map(h => <th key={h} className="px-4 py-3 text-start font-semibold">{h}</th>)}
         </tr></thead>
         <tbody className="divide-y divide-zinc-100">
           {rows.map(s => {
@@ -925,6 +956,7 @@ function SalesTable({ rows, onOpen }) {
                 <td className="tabular whitespace-nowrap px-4 py-3 text-zinc-600">{s.dt || s.date}</td>
                 <td className="px-4 py-3"><Badge tone={s.channel === 'Web' ? 'blue' : 'dark'}>{s.channel === 'Web' ? t('Web', 'ويب') : t('Magasin', 'المتجر')}</Badge>{s.pay && <Badge tone={s.pay === 'tpe' ? 'violet' : 'green'}> {s.pay === 'tpe' ? 'TPE' : t('Espèces', 'نقداً')}</Badge>}</td>
                 <td className="px-4 py-3">{s.clientName}</td>
+                {rows.some(r => r.channel === 'Web') && <td className="min-w-[220px] px-4 py-3"><DeliveryInfo s={s} /></td>}
                 {rows.some(r => r.sellerName) && <td className="px-4 py-3 text-zinc-600">{s.sellerName || '—'}</td>}
                 <td className="px-4 py-3 text-zinc-600">{s.lines.reduce((a, l) => a + l.qty, 0)}</td>
                 <td className="tabular px-4 py-3 text-zinc-500">{disc ? `-${money(disc)}` : '—'}</td>
