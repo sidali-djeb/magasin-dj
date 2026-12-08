@@ -3619,7 +3619,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
     setBusy(true);
     try {
       const shipBody = {
-        sale_id: f.sale_id || null, firstname: f.firstname, familyname: f.familyname, phone: ph, phone2: f.phone2, wilaya_id: wid, wilaya_name: w.name, commune_name: commune.name, address: f.address,
+        sale_id: f.sale_id || null, firstname: f.firstname, familyname: f.familyname, phone: ph, phone2: f.phone2, wilaya_id: wid, wilaya_name: w.name, commune_name: commune.name, address: (desk ? (desk.address || desk.name || '') : f.address),
         is_stopdesk: f.desk, stopdesk_id: desk ? desk.center_id : null, stopdesk_name: desk ? desk.name : null, product_list: f.product_list, price, declared_value: Math.round(Number(f.declared) || price), delivery_fee: fee,
         freeshipping: f.free, do_insurance: f.insurance, has_exchange: f.exchange, product_to_collect: f.collect, weight: Number(f.weight) || 1, length: Number(f.length) || 10, width: Number(f.width) || 10, height: Number(f.height) || 10, note: f.note, send: doSend };
       const r = edit ? await livCall('update_shipment', { id: edit.id, shipment: shipBody, send: doSend, confirm: true }) : await livCall('create_shipment', { shipment: shipBody });
@@ -3657,7 +3657,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
           <Field label={t('Wilaya', 'الولاية')}><Select value={f.wilaya_id} onChange={e => set({ wilaya_id: e.target.value, commune_id: '', stopdesk_id: '' })}><option value="">—</option>{geo.wilayas.map(w => <option key={w.id} value={w.id}>{String(w.id).padStart(2, '0')} · {w.name}</option>)}</Select></Field>
           <Field label={t('Commune', 'البلدية')}><Select value={f.commune_id} onChange={e => set({ commune_id: e.target.value, stopdesk_id: '' })} disabled={!wid}><option value="">—</option>{communes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
         </div>}
-        <Field label={t('Adresse', 'العنوان')}><Input value={f.address} onChange={e => set({ address: e.target.value })} /></Field>
+        {!f.desk && <Field label={t('Adresse', 'العنوان')}><Input value={f.address} onChange={e => set({ address: e.target.value })} /></Field>}
         <Field label={t('Produits de la plateforme', 'منتجات المنصة')}>
           <Input value={q} placeholder={t('Rechercher un produit (nom, SKU, couleur, taille)…', 'ابحث عن منتج…')} onChange={e => setQ(e.target.value)} />
           {hits.length > 0 && <div className="mt-1 max-h-56 overflow-auto rounded-xl border border-zinc-200 bg-white">{hits.map(({ p, v }) => <button type="button" key={v.id} onClick={() => addItem(p, v)} className="flex w-full items-center justify-between gap-2 border-b border-zinc-100 px-3 py-2 text-start text-sm hover:bg-zinc-50"><span>{p.name}{vLabel(v, 'fr') ? ' · ' + vLabel(v, 'fr') : ''}</span><span className="tabular text-xs text-zinc-500">{money(v.price)} · {t('stock', 'مخزون')} {v.stock}</span></button>)}</div>}
