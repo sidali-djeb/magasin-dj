@@ -853,8 +853,8 @@ function printLabels(items) {
     `<div class="l">${SHOP.showName && !compact ? `<div class="b">${escH(SHOP.name)}</div>` : ''}<div class="n">${escH(it.name)}${compact && it.label ? ' · ' + escH(it.label) : ''}</div>${!compact && it.label ? `<div class="v">${escH(it.label)}</div>` : ''}<div class="bc">${code128Svg(it.sku, 40, 2)}</div><div class="f"><span class="s">${escH(bcClean(it.sku))}</span><span class="p">${escH(it.price)}</span></div></div>`));
   printHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Étiquettes</title><style>${labelCss()}</style></head><body>${cells.join('')}</body></html>`);
 }
-const POINTS_PER_DA = 1000; // 1 point vendeur pour 1 000 DA encaissés au comptoir
-const sellerStats = (sales, id) => { const mine = sales.filter(x => x.sellerId === id); const tot = mine.reduce((a, x) => a + x.total, 0); const m = today().slice(0, 7); const mt = mine.filter(x => (x.date || '').slice(0, 7) === m).reduce((a, x) => a + x.total, 0); return { n: mine.length, total: tot, pts: Math.floor(tot / POINTS_PER_DA), monthTotal: mt, monthPts: Math.floor(mt / POINTS_PER_DA) }; };
+const pointsOf = list => list.filter(x => !x.exchangeOf).length; // 1 point vendeur par vente (échanges exclus)
+const sellerStats = (sales, id) => { const mine = sales.filter(x => x.sellerId === id); const tot = mine.reduce((a, x) => a + x.total, 0); const m = today().slice(0, 7); const mt = mine.filter(x => (x.date || '').slice(0, 7) === m).reduce((a, x) => a + x.total, 0); return { n: mine.length, total: tot, pts: pointsOf(mine), monthTotal: mt, monthPts: pointsOf(mine.filter(x => (x.date || '').slice(0, 7) === m)) }; };
 function printHTML(html) {
   const fr = document.createElement('iframe');
   fr.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
@@ -2824,7 +2824,7 @@ function Vendeurs() {
   const inR = d => (!from || d >= from) && (!to || d <= to);
   const accounts = users.filter(u => u.role === 'vendeur').map(u => ({ id: u.id, name: u.full_name || (u.email || '').split('@')[0], email: u.email, u }));
   const parentName = id => (accounts.find(a => a.id === id) || {}).name || '—';
-  const stat = pred => { const mine = db.sales.filter(s => pred(s) && inR(s.date)); const total = mine.reduce((a, x) => a + x.total, 0); return { n: mine.filter(x => !x.exchangeOf).length, ex: mine.filter(x => x.exchangeOf).length, total, pts: Math.floor(total / POINTS_PER_DA) }; };
+  const stat = pred => { const mine = db.sales.filter(s => pred(s) && inR(s.date)); const total = mine.reduce((a, x) => a + x.total, 0); return { n: mine.filter(x => !x.exchangeOf).length, ex: mine.filter(x => x.exchangeOf).length, total, pts: pointsOf(mine) }; };
   const kids = db.cashiers.map(c => ({ ...c, ...stat(s => s.cashierId === c.id), ch: (db.expenses || []).filter(e => e.cashierId === c.id && inR(locDay(e.at))).reduce((x, e) => x + e.amount, 0) })).sort((a, b) => b.total - a.total);
   const accs = accounts.map(a => ({ ...a, ...stat(s => s.sellerId === a.id), ch: (db.expenses || []).filter(e => e.byUser === a.id && inR(locDay(e.at))).reduce((x, e) => x + e.amount, 0) }));
   const allK = kids.reduce((x, r) => x + r.total, 0) || 0;
@@ -3353,7 +3353,7 @@ function Points() {
   const mine = rows.find(r => r.id === userId) || { pts: 0, total: 0, n: 0, monthPts: 0, monthTotal: 0 };
   return (
     <div>
-      <PageTitle title={isAdmin ? t('Points vendeurs', 'نقاط البائعين') : t('Mes points', 'نقاطي')} sub={t(`1 point pour chaque ${fmtNum(POINTS_PER_DA)} DA vendus au comptoir`, `نقطة واحدة لكل ${fmtNum(POINTS_PER_DA)} دج من مبيعات الصندوق`)} />
+      <PageTitle title={isAdmin ? t('Points vendeurs', 'نقاط البائعين') : t('Mes points', 'نقاطي')} sub={t('1 point pour chaque vente (les échanges ne comptent pas)', 'نقطة واحدة لكل عملية بيع (التبديل لا يُحسب)')} />
       {!isAdmin && (
         <div className="mb-4 grid gap-3 sm:grid-cols-3">
           <Kpi label={t('Points (total)', 'النقاط (المجموع)')} value={fmtNum(mine.pts)} icon="star" tone="violet" />
@@ -3790,7 +3790,7 @@ function ShipDetail({ s, onClose, onChanged, onEdit }) {
           {s.restocked_at && <Badge tone="green">{t('Remis en stock', 'أُعيد للمخزون')}</Badge>}
           {s.status === 'delivered' && <Btn v="ghost" disabled={busy} onClick={() => run('set_cod', { id: s.id, settled: !s.cod_settled }, t('Mis à jour', 'تم التحديث'))}>{s.cod_settled ? t('Marquer non reversé', 'غير محصّل') : t('Marquer reversé par Yalidine', 'تم استلام المبلغ من ياليدين')}</Btn>}
           {!['delivered', 'cancelled', 'returned', 'draft'].includes(s.status) && <Btn v="danger" disabled={busy} onClick={() => confirm(s.tracking ? t('Annuler ce colis chez Yalidine ? (possible seulement tant qu’il est en préparation)', 'إلغاء الطرد لدى ياليدين؟') : t('Annuler cette commande ?', 'إلغاء هذه الطلبية؟')) && run('cancel_shipment', { id: s.id }, t('Annulé', 'تم الإلغاء'))}>{s.tracking ? t('Annuler le colis', 'إلغاء الطرد') : t('Annuler la commande', 'إلغاء الطلبية')}</Btn>}
-          {s.status === 'draft' && <Btn v="danger" disabled={busy} onClick={() => confirm(t('Supprimer ce brouillon ?', 'حذف المسودة؟')) && run('delete_draft', { id: s.id }, t('Brouillon supprimé', 'تم الحذف')).then(onClose)}>{t('Supprimer', 'حذف')}</Btn>}
+          {s.status !== 'delivered' && <Btn v="danger" disabled={busy} onClick={() => confirm(s.tracking && s.status !== 'cancelled' ? t('Supprimer ce colis ? Il sera annulé chez Yalidine (le stock sera remis) puis effacé.', 'حذف هذا الطرد؟ سيُلغى عند ياليدين (ويعاد المخزون) ثم يُمسح.') : t('Supprimer ce colis ?', 'حذف هذا الطرد؟')) && run('delete_shipment', { id: s.id }, t('Colis supprimé', 'تم الحذف')).then(onClose)}>{t('Supprimer', 'حذف')}</Btn>}
         </div>
         {s.status !== 'cancelled' && !PRE_ST.includes(s.status) && <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-zinc-50 p-3">
           <Field label={t('Changer le statut', 'تغيير الحالة')}><Select value={stSel} onChange={e => setStSel(e.target.value)} className="!w-60"><option value="">—</option>{YAL_STATUSES.map(k => <option key={k} value={k}>{k}</option>)}</Select></Field>
@@ -3866,6 +3866,7 @@ function Livraison() {
   const reloadGeo = async () => { GEO = null; try { setGeo(await loadGeo()); } catch (e) {} };
   useEffect(() => { livCall('import_web_orders').catch(() => {}).then(load); loadGeo().then(setGeo).catch(() => {}); }, []);
   const callAct = async (id, result, okMsg) => { setBusy(true); try { await livCall('log_call', { id, label: result }); if (okMsg) toast(okMsg); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
+  const callDel = async id => { setBusy(true); try { await livCall('delete_shipment', { id }); toast(t('Colis supprimé', 'تم الحذف')); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
   const sendNow = async id => { setBusy(true); try { await livCall('send_shipment', { id }); toast(t('Colis envoyé à Yalidine', 'تم الإرسال')); await load(); } catch (e) { toast(errText(e, t), 'err'); await load(); } finally { setBusy(false); } };
   const syncAll = async () => { setBusy(true); try { const r = await livCall('sync_status'); toast(t(`${r.checked} colis vérifiés`, `تم فحص ${r.checked} طرد`)); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
   const inR = s => { const d = locDay(s.created_at); return (!from || d >= from) && (!to || d <= to); };
@@ -3910,7 +3911,7 @@ function Livraison() {
                   <td className="tabular px-4 py-3 text-end font-semibold">{money(s.price)}{s.delivery_fee != null && Number(s.delivery_fee) > 0 ? <div className="text-[11px] font-normal text-zinc-500">{t('dont livraison', 'منها التوصيل')} {money(s.delivery_fee)}</div> : <div className="text-[11px] font-normal text-zinc-400">{t('livraison : —', 'التوصيل : —')}</div>}</td>
                   <td className="px-4 py-3">{(() => { const cs = CALL_ST.find(x => x.k === s.last_status); return cs ? <Badge tone={cs.tone}>{callLabel(cs, lang)}</Badge> : (s.status === 'new' ? <span className="text-zinc-300">—</span> : <Badge tone={si.tone}>{lang === 'ar' ? si.ar : si.fr}</Badge>); })()}{s.attempts > 0 && <div className="mt-0.5 text-[11px] text-zinc-500">{s.attempts} {t('appel(s) sans réponse', 'مكالمة بدون رد')}</div>}{s.error && <div className="mt-0.5 text-[11px] text-rose-600">{t('Refusé par Yalidine', 'رفضه ياليدين')}</div>}</td>
                   <td className="px-4 py-3"><div className="flex flex-wrap justify-end gap-1.5">
-                    <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => openEdit(s)}>{t('Modifier', 'تعديل')}</Btn>
+                    <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => openEdit(s)}>{t('Modifier', 'تعديل')}</Btn><Btn v="ghost" className="!px-3 !py-1.5 !text-xs !text-rose-600" disabled={busy} onClick={() => confirm(t('Supprimer ce colis ?', 'حذف هذا الطرد؟')) && callDel(s.id)}>{t('Supprimer', 'حذف')}</Btn>
                     {s.status === 'confirmed' && <Btn v="ghost" className="!px-3 !py-1.5 !text-xs" disabled={busy} onClick={() => sendNow(s.id)}><Icon n="truck" s={14} />{t('Envoyer', 'إرسال')}</Btn>}
                     <Select value="" className="!w-44 !py-1.5 !text-xs" disabled={busy} onChange={e => { const v = e.target.value; if (!v) return; if (v === 'Annulée par le client' && !confirm(t('Annuler cette commande ?', 'إلغاء هذه الطلبية؟'))) return; callAct(s.id, v, t('Statut enregistré', 'تم تسجيل الحالة')); }}><option value="">{t('Statut d’appel…', 'حالة الاتصال…')}</option>{CALL_ST.map(c => <option key={c.k} value={c.k}>{callLabel(c, lang)}</option>)}</Select>
                   </div></td>
