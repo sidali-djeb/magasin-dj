@@ -3351,6 +3351,25 @@ function Points() {
   const ids = isAdmin ? db.staff.map(u => ({ id: u.id, name: u.name, role: u.role })) : [{ id: userId, name: '', role: 'vendeur' }];
   const rows = ids.map(u => ({ ...u, ...sellerStats(db.sales, u.id) })).sort((a, b) => b.pts - a.pts);
   const mine = rows.find(r => r.id === userId) || { pts: 0, total: 0, n: 0, monthPts: 0, monthTotal: 0 };
+  const [who, setWho] = useState('');
+  const [open, setOpen] = useState({});
+  const sid = isAdmin ? who : userId;
+  const hist = (sid ? db.sales.filter(x => x.sellerId === sid) : []).slice().sort((a, b) => String(b.dt || b.date).localeCompare(String(a.dt || a.date)) || (b.ref > a.ref ? 1 : -1)).slice(0, 300);
+  const histCard = (
+    <Card className="mt-4 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-4 py-3"><div className="font-semibold">{t('Détail des ventes', 'تفاصيل المبيعات')}{sid ? ` · ${hist.length}` : ''}</div>{isAdmin && <Select value={who} onChange={e => setWho(e.target.value)} className="!w-56"><option value="">{t('Choisir un vendeur…', 'اختر بائعاً…')}</option>{ids.map(u => <option key={u.id} value={u.id}>{u.name || u.id}</option>)}</Select>}</div>
+      <div className="divide-y divide-zinc-100">
+        {!sid ? <div className="p-6 text-center text-sm text-zinc-400">{t('Choisissez un vendeur pour voir ses ventes', 'اختر بائعاً لعرض مبيعاته')}</div> : !hist.length ? <div className="p-6 text-center text-sm text-zinc-400">{t('Aucune vente', 'لا توجد مبيعات')}</div> : hist.map(x => (
+          <div key={x.id} className="px-4 py-3 text-sm">
+            <button className="flex w-full items-center justify-between gap-3 text-start" onClick={() => setOpen(o => ({ ...o, [x.id]: !o[x.id] }))}>
+              <div className="min-w-0"><div className="font-semibold">{x.ref}{x.exchangeOf ? <span className="ms-2 text-xs font-normal text-amber-700">{t('échange', 'تبديل')}</span> : null}</div><div className="truncate text-xs text-zinc-500">{x.dt || x.date} · {(x.lines || []).map(l => `${l.qty}× ${l.name}`).join(', ')}</div></div>
+              <div className="shrink-0 text-end"><div className="tabular font-semibold">{money(x.total)}</div><div className="text-xs text-violet-700">{x.exchangeOf ? '0' : '+1'} {t('pt', 'نقطة')}</div></div>
+            </button>
+            {open[x.id] && <div className="mt-2 rounded-xl bg-zinc-50 p-3 text-xs">{(x.lines || []).map((l, i) => <div key={i} className="flex justify-between gap-3 py-0.5"><span>{l.qty}× {l.name}</span><span className="tabular">{money(l.qty * l.price)}</span></div>)}</div>}
+          </div>))}
+      </div>
+    </Card>
+  );
   return (
     <div>
       <PageTitle title={isAdmin ? t('Points vendeurs', 'نقاط البائعين') : t('Mes points', 'نقاطي')} sub={t('1 point pour chaque vente (les échanges ne comptent pas)', 'نقطة واحدة لكل عملية بيع (التبديل لا يُحسب)')} />
@@ -3361,6 +3380,7 @@ function Points() {
           <Kpi label={t('Ventes au comptoir', 'مبيعات الصندوق')} value={mine.n} icon="receipt" tone="blue" hint={money(mine.total)} />
         </div>
       )}
+      {!isAdmin && histCard}
       {isAdmin && (
         <Card className="overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm">
           <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>{['#', t('Vendeur', 'البائع'), t('Ventes', 'المبيعات'), t('Chiffre', 'رقم المعاملات'), t('Ce mois', 'هذا الشهر'), t('Points', 'النقاط')].map((h, i) => <th key={i} className="px-4 py-3 text-start font-semibold">{h}</th>)}</tr></thead>
@@ -3368,6 +3388,7 @@ function Points() {
             <tr key={r.id}><td className="tabular px-4 py-3 text-zinc-400">{i + 1}</td><td className="px-4 py-3 font-medium">{r.name || '—'} <Badge tone={r.role === 'admin' ? 'dark' : 'zinc'}>{r.role}</Badge></td><td className="tabular px-4 py-3">{r.n}</td><td className="tabular px-4 py-3">{money(r.total)}</td><td className="tabular px-4 py-3 text-zinc-600">{fmtNum(r.monthPts)} pts · {money(r.monthTotal)}</td><td className="tabular px-4 py-3 font-bold text-violet-700">★ {fmtNum(r.pts)}</td></tr>))}
             {rows.length === 0 && <tr><td colSpan={6} className="p-8 text-center text-zinc-500">—</td></tr>}</tbody></table></div></Card>
       )}
+      {isAdmin && histCard}
     </div>
   );
 }
