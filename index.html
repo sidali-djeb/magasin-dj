@@ -3861,7 +3861,8 @@ function Livraison() {
   const [editS, setEditS] = useState(null);
   const [detailId, setDetailId] = useState(null);
   const [tq, setTq] = useState('');
-  const load = async () => { try { setShips(await pageAll(() => sb.from('shipments').select('*').order('created_at', { ascending: false }).order('id'))); } catch (e) { toast(errText(e, t), 'err'); } finally { setLoading(false); } };
+  const [callEv, setCallEv] = useState({});
+  const load = async () => { try { setShips(await pageAll(() => sb.from('shipments').select('*').order('created_at', { ascending: false }).order('id'))); try { const ev = await pageAll(() => sb.from('shipment_events').select('id,shipment_id,status,at').eq('source', 'call').order('at').order('id')); const m = {}; ev.forEach(x => { m[x.shipment_id] = x.status; }); setCallEv(m); } catch (_) {} } catch (e) { toast(errText(e, t), 'err'); } finally { setLoading(false); } };
   const reloadGeo = async () => { GEO = null; try { setGeo(await loadGeo()); } catch (e) {} };
   useEffect(() => { livCall('import_web_orders').catch(() => {}).then(load); loadGeo().then(setGeo).catch(() => {}); }, []);
   const callAct = async (id, result, okMsg) => { setBusy(true); try { await livCall('log_call', { id, label: result }); if (okMsg) toast(okMsg); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
@@ -3869,9 +3870,10 @@ function Livraison() {
   const syncAll = async () => { setBusy(true); try { const r = await livCall('sync_status'); toast(t(`${r.checked} colis vérifiés`, `تم فحص ${r.checked} طرد`)); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
   const inR = s => { const d = locDay(s.created_at); return (!from || d >= from) && (!to || d <= to); };
   const needle = nz(q);
-  const rows = ships.filter(s => inR(s) && (st === 'all' || s.status === st) && (!needle || nz([s.ref, s.tracking, s.firstname, s.familyname, s.phone, s.commune_name, s.wilaya_name].join(' ')).includes(needle)));
-  const count = k => ships.filter(s => inR(s) && (k === 'all' || s.status === k)).length;
-  const inRange = ships.filter(inR);
+  const baseRows = ships.filter(s => tab === 'suivi' ? !!s.tracking : !s.tracking);
+  const rows = baseRows.filter(s => inR(s) && (st === 'all' || s.status === st) && (!needle || nz([s.ref, s.tracking, s.firstname, s.familyname, s.phone, s.commune_name, s.wilaya_name].join(' ')).includes(needle)));
+  const count = k => baseRows.filter(s => inR(s) && (k === 'all' || s.status === k)).length;
+  const inRange = ships.filter(s => !!s.tracking && inR(s));
   const active = inRange.filter(s => ['preparation', 'transit', 'out_for_delivery'].includes(s.status)).length;
   const delivered = inRange.filter(s => s.status === 'delivered');
   const lost = inRange.filter(s => s.status === 'returned' || s.status === 'failed').length;
@@ -3880,7 +3882,7 @@ function Livraison() {
   const noSetup = geo && !geo.wilayas.length;
   const toConfirm = ships.filter(s => PRE_ST.includes(s.status) && !s.tracking);
   const openEdit = s => { if (noSetup) { setTab('reglages'); return; } setEditS(s); };
-  const tabBtn = (k, label) => <button key={k} onClick={() => setTab(k)} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${tab === k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'text-zinc-500 hover:bg-zinc-100'}`}>{label}</button>;
+  const tabBtn = (k, label) => <button key={k} onClick={() => { setTab(k); setSt('all'); }} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${tab === k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'text-zinc-500 hover:bg-zinc-100'}`}>{label}</button>;
   const cod = ships.filter(s => s.status === 'delivered');
   const codDone = cod.filter(s => s.cod_settled);
   const toggleCod = async s => { setBusy(true); try { await livCall('set_cod', { id: s.id, settled: !s.cod_settled }); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
@@ -3889,9 +3891,9 @@ function Livraison() {
   return (
     <div>
       <PageTitle title={t('Livraison', 'التوصيل')} sub={t('Colis Yalidine : envoi, suivi, retours et paiement à la livraison', 'طرود ياليدين: الإرسال والتتبع والمرتجعات والدفع عند التسليم')}
-        right={(tab === 'colis' || tab === 'confirm') && <div className="flex flex-wrap gap-2"><Btn v="ghost" disabled={busy} onClick={syncAll}>{busy ? '…' : t('Actualiser les statuts', 'تحديث الحالات')}</Btn><Btn v="accent" onClick={() => noSetup ? setTab('reglages') : setNewM(true)}><Icon n="plus" s={16} />{t('Nouveau colis', 'طرد جديد')}</Btn></div>} />
+        right={(tab === 'colis' || tab === 'confirm' || tab === 'suivi') && <div className="flex flex-wrap gap-2"><Btn v="ghost" disabled={busy} onClick={syncAll}>{busy ? '…' : t('Actualiser les statuts', 'تحديث الحالات')}</Btn><Btn v="accent" onClick={() => noSetup ? setTab('reglages') : setNewM(true)}><Icon n="plus" s={16} />{t('Nouveau colis', 'طرد جديد')}</Btn></div>} />
       <div className="mb-4 inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-sm">
-        {tabBtn('confirm', t('À confirmer', 'للتأكيد') + (toConfirm.length ? ` (${toConfirm.length})` : ''))}{tabBtn('colis', t('Colis', 'الطرود'))}{tabBtn('cod', t('Paiements (COD)', 'المدفوعات'))}{tabBtn('tarifs', t('Tarifs', 'التعريفات'))}{tabBtn('reglages', t('Réglages Yalidine', 'إعدادات ياليدين'))}
+        {tabBtn('confirm', t('À confirmer', 'للتأكيد') + (toConfirm.length ? ` (${toConfirm.length})` : ''))}{tabBtn('colis', t('Colis', 'الطرود'))}{tabBtn('suivi', t('Suivi', 'التتبع') + (ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length ? ` (${ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length})` : ''))}{tabBtn('cod', t('Paiements (COD)', 'المدفوعات'))}{tabBtn('tarifs', t('Tarifs', 'التعريفات'))}{tabBtn('reglages', t('Réglages Yalidine', 'إعدادات ياليدين'))}
       </div>
       {noSetup && tab !== 'reglages' && <Card className="mb-4 border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{t('Première utilisation : ouvrez « Réglages Yalidine », entrez vos clés API puis cliquez sur « Synchroniser maintenant ».', 'أول استخدام: افتح إعدادات ياليدين، أدخل المفاتيح ثم اضغط مزامنة.')}</Card>}
       {tab === 'confirm' && <Card className="overflow-hidden">
@@ -3916,17 +3918,18 @@ function Livraison() {
           </tbody>
         </table></div>
       </Card>}
-      {tab === 'colis' && <>
-        <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {(tab === 'colis' || tab === 'suivi') && <>
+        {tab === 'suivi' && <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Kpi label={t('Colis', 'الطرود')} value={inRange.length} icon="box" />
           <Kpi label={t('En cours', 'قيد التوصيل')} value={active} icon="truck" tone="blue" />
           <Kpi label={t('Livrés', 'تم تسليمها')} value={delivered.length} icon="check" tone="green" hint={inRange.length ? Math.round(delivered.length * 100 / inRange.length) + ' %' : ''} />
           <Kpi label={t('Retours / échecs', 'مرتجع / فشل')} value={lost} icon="alert" tone="amber" />
-        </div>
+        </div>}
+        {tab === 'colis' && <div className="mb-3 text-sm text-zinc-500">{t('Colis pas encore envoyés à Yalidine. Une fois envoyé, le colis passe dans l’onglet « Suivi ».', 'طرود لم تُرسل بعد إلى ياليدين. بعد الإرسال ينتقل الطرد إلى تبويب « التتبع ».')}</div>}
         <Card className="mb-4 space-y-3 p-4">
           <DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} />
           <div className="flex flex-wrap gap-2">
-            {['all', ...Object.keys(SHIP_ST)].map(k => <button key={k} onClick={() => setSt(k)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${st === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>{k === 'all' ? t('Tous', 'الكل') : (lang === 'ar' ? SHIP_ST[k].ar : SHIP_ST[k].fr)} · {count(k)}</button>)}
+            {['all', ...Object.keys(SHIP_ST).filter(k => tab === 'suivi' ? !PRE_ST.includes(k) : (PRE_ST.includes(k) || k === 'cancelled'))].map(k => <button key={k} onClick={() => setSt(k)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${st === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>{k === 'all' ? t('Tous', 'الكل') : (lang === 'ar' ? SHIP_ST[k].ar : SHIP_ST[k].fr)} · {count(k)}</button>)}
           </div>
           <Input value={q} onChange={e => setQ(e.target.value)} placeholder={t('Rechercher : suivi, nom, téléphone, commune…', 'بحث: التتبع، الاسم، الهاتف، البلدية…')} />
         </Card>
@@ -3941,7 +3944,7 @@ function Livraison() {
                     <td className="px-4 py-3"><div className="font-medium">{`${s.firstname} ${s.familyname}`.trim()}</div><div className="tabular text-xs text-zinc-500">{s.phone}</div></td>
                     <td className="px-4 py-3"><div>{s.commune_name}</div><div className="text-xs text-zinc-500">{s.wilaya_name} · {s.is_stopdesk ? 'Stop Desk' : t('Domicile', 'منزل')}</div></td>
                     <td className="tabular px-4 py-3 text-end font-semibold">{money(s.price)}{s.delivery_fee != null && Number(s.delivery_fee) > 0 ? <div className="text-[11px] font-normal text-zinc-500">{t('dont livraison', 'منها التوصيل')} {money(s.delivery_fee)}</div> : <div className="text-[11px] font-normal text-zinc-400">{t('livraison : —', 'التوصيل : —')}</div>}</td>
-                    <td className="px-4 py-3"><Badge tone={si.tone}>{lang === 'ar' ? si.ar : si.fr}</Badge>{s.last_status && s.status !== 'draft' && <div className="mt-0.5 text-[11px] text-zinc-400">{s.last_status}</div>}{s.error && <div className="mt-0.5 text-[11px] text-rose-600">{t('Refusé par Yalidine', 'رفضه ياليدين')}</div>}</td>
+                    <td className="px-4 py-3"><Badge tone={si.tone}>{lang === 'ar' ? si.ar : si.fr}</Badge>{s.last_status && s.status !== 'draft' && <div className="mt-0.5 text-[11px] text-zinc-400">{s.last_status}</div>}{tab === 'suivi' && callEv[s.id] && <div className="mt-0.5 text-[11px] text-zinc-500">{t('Appel', 'الاتصال')} : {callEv[s.id]}</div>}{s.error && <div className="mt-0.5 text-[11px] text-rose-600">{t('Refusé par Yalidine', 'رفضه ياليدين')}</div>}</td>
                     <td className="px-4 py-3 text-end" onClick={e => e.stopPropagation()}>{s.label_url && <a href={s.label_url} target="_blank" rel="noreferrer" className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-200">{t('Étiquette', 'ملصق')}</a>}</td>
                   </tr>); })}
             </tbody>
