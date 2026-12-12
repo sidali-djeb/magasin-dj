@@ -2329,7 +2329,7 @@ function POS() {
   const finish = async () => {
     if (needCashier()) return;
     const sale = await checkout({ channel: 'POS', cart, clientId: clientId || null, code, usePts: Number(usePts) || 0, pay, cashier });
-    if (sale) { setPay('especes'); setCart([]); setCode(''); setUsePts(0); if (autoPrint && sale.lines) printTicket(sale, money, t, lang); }
+    if (sale) { setPay('especes'); setCart([]); setCode(''); setUsePts(0); setClientId(''); if (autoPrint && sale.lines) printTicket(sale, money, t, lang); }
   };
   const exSale = db.sales.find(x => x.id === exSaleId) || null;
   const exReturns = exSale ? exSale.lines.filter(l => (exRet[l.id] || 0) > 0).map(l => ({ sale_item_id: l.id, qty: exRet[l.id] })) : [];
@@ -2340,7 +2340,7 @@ function POS() {
   const finishEx = async () => {
     if (needCashier()) return;
     const sale = await doExchange({ saleId: exSaleId, returns: exReturns, cart, pay, cashier });
-    if (sale) { setPay('especes'); setCart([]); setExRet({}); setExSaleId(''); setExch(false); if (autoPrint && sale.lines) printTicket(sale, money, t, lang); }
+    if (sale) { setPay('especes'); setCart([]); setExRet({}); setExSaleId(''); setExch(false); setClientId(''); if (autoPrint && sale.lines) printTicket(sale, money, t, lang); }
   };
   return (
     <div className="grid gap-4 xl:grid-cols-5">
@@ -2384,7 +2384,7 @@ function POS() {
               <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{pn(p)}</div><div className="tabular text-xs text-zinc-500">{vLabel(v, lang) && <span className="me-1.5 rounded bg-white px-1 ring-1 ring-zinc-200">{vLabel(v, lang)}</span>}</div>
                 <div className="mt-1 flex items-center gap-1.5 text-xs text-zinc-500"><span>{t('Prix', 'السعر')} :</span>
                   {canPrice
-                    ? <><input type="number" min="0" value={l.price !== undefined ? l.price : v.price} onChange={e => setPrice(v.id, role === 'admin' || e.target.value === '' ? e.target.value : Math.min(+e.target.value, v.price))} title={t('Modifier le prix', 'تعديل السعر')} className={`tabular w-24 rounded-lg border bg-white px-2 py-1 text-end text-sm font-semibold ${l.price !== undefined && l.price !== '' && +l.price !== v.price ? 'border-amber-400 text-amber-700' : 'border-zinc-300'}`} /><span>DA</span>{l.price !== undefined && l.price !== '' && +l.price !== v.price && <button onClick={() => setPrice(v.id, v.price)} className="text-[11px] text-zinc-400 underline">{t('rétablir', 'استعادة')}</button>}</>
+                    ? <><input type="number" min="0" value={l.price !== undefined ? l.price : v.price} onChange={e => setPrice(v.id, e.target.value)} title={t('Modifier le prix', 'تعديل السعر')} className={`tabular w-24 rounded-lg border bg-white px-2 py-1 text-end text-sm font-semibold ${l.price !== undefined && l.price !== '' && +l.price !== v.price ? 'border-amber-400 text-amber-700' : 'border-zinc-300'}`} /><span>DA</span>{l.price !== undefined && l.price !== '' && +l.price !== v.price && <button onClick={() => setPrice(v.id, v.price)} className="text-[11px] text-zinc-400 underline">{t('rétablir', 'استعادة')}</button>}</>
                     : <span className="tabular font-medium text-zinc-700">{money(v.price)}</span>}
                 </div></div>
               <button onClick={() => setQty(v.id, l.qty - 1)} className="grid h-7 w-7 place-items-center rounded-lg bg-white border border-zinc-200"><Icon n="minus" s={12} /></button>
