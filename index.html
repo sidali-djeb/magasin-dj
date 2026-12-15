@@ -2752,7 +2752,11 @@ const PERMS = [
   { g: ['Autres pages', 'صفحات أخرى'], k: 'dash', fr: 'Tableau de bord', ar: 'لوحة القيادة', def: false },
   { g: ['Autres pages', 'صفحات أخرى'], k: 'fid', fr: 'Système de fidélité', ar: 'نظام الولاء', def: false },
   { g: ['Autres pages', 'صفحات أخرى'], k: 'bons', fr: "Bons d'achat", ar: 'قسائم الشراء', def: false },
-  { g: ['Autres pages', 'صفحات أخرى'], k: 'livraison', fr: 'Livraison (colis Yalidine)', ar: 'التوصيل (طرود ياليدين)', def: false },
+  { g: ['Livraison (Yalidine)', 'التوصيل (ياليدين)'], k: 'lv_confirm', fr: 'Onglet « À confirmer »', ar: 'تبويب « للتأكيد »', def: false },
+  { g: ['Livraison (Yalidine)', 'التوصيل (ياليدين)'], k: 'lv_colis', fr: 'Onglet « Colis » (créer / envoyer)', ar: 'تبويب « الطرود »', def: false },
+  { g: ['Livraison (Yalidine)', 'التوصيل (ياليدين)'], k: 'lv_suivi', fr: 'Onglet « Suivi »', ar: 'تبويب « التتبع »', def: false },
+  { g: ['Livraison (Yalidine)', 'التوصيل (ياليدين)'], k: 'lv_cod', fr: 'Onglet « Paiements (COD) »', ar: 'تبويب « المدفوعات »', def: false },
+  { g: ['Livraison (Yalidine)', 'التوصيل (ياليدين)'], k: 'lv_tarifs', fr: 'Onglet « Tarifs »', ar: 'تبويب « التعريفات »', def: false }
 ];
 const PERM_LEGACY = { recep: 'achats', fourn: 'achats', pts: 'points' };
 const can = (role, perms, k) => {
@@ -2762,7 +2766,7 @@ const can = (role, perms, k) => {
   const lk = PERM_LEGACY[k]; if (lk && lk in pm) return !!pm[lk];
   const d = PERMS.find(x => x.k === k); return d ? d.def : false;
 };
-const NAV_NEEDS = { pos: ['pos', 'journal', 'charges'], stockv: ['stock', 'inventaire', 'achats', 'recep', 'fourn'], pts: ['pts'], dash: ['dash'], fid: ['fid'], bons: ['bons'], livraison: ['livraison'] };
+const NAV_NEEDS = { pos: ['pos', 'journal', 'charges'], stockv: ['stock', 'inventaire', 'achats', 'recep', 'fourn'], pts: ['pts'], dash: ['dash'], fid: ['fid'], bons: ['bons'], livraison: ['lv_confirm', 'lv_colis', 'lv_suivi', 'lv_cod', 'lv_tarifs'] };
 const navFor = (role, perms) => (NAV[role] || []).filter(n => role !== 'vendeur' || (NAV_NEEDS[n.k] || []).some(k => can(role, perms, k)));
 function PermsModal({ u, onClose, onSaved }) {
   const { act, t, lang } = useApp();
@@ -3918,8 +3922,10 @@ function LivSettings({ geo, onSynced }) {
 }
 
 function Livraison() {
-  const { t, lang, money, toast, role } = useApp();
-  const [tab, setTab] = useState('confirm');
+  const { t, lang, money, toast, role, perms } = useApp();
+  const LVK = { confirm: 'lv_confirm', colis: 'lv_colis', suivi: 'lv_suivi', cod: 'lv_cod', tarifs: 'lv_tarifs' };
+  const okTab = k => role === 'admin' || (k !== 'reglages' && can(role, perms, LVK[k]));
+  const [tab, setTab] = useState(() => ['confirm', 'colis', 'suivi', 'cod', 'tarifs'].find(okTab) || 'confirm');
   const [ships, setShips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -3953,7 +3959,7 @@ function Livraison() {
   const noSetup = geo && !geo.wilayas.length;
   const toConfirm = ships.filter(s => PRE_ST.includes(s.status) && !s.tracking);
   const openEdit = s => { if (noSetup) { setTab('reglages'); return; } setEditS(s); };
-  const tabBtn = (k, label) => <button key={k} onClick={() => { setTab(k); setSt('all'); }} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${tab === k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'text-zinc-500 hover:bg-zinc-100'}`}>{label}</button>;
+  const tabBtn = (k, label) => !okTab(k) ? null : <button key={k} onClick={() => { setTab(k); setSt('all'); }} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${tab === k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'text-zinc-500 hover:bg-zinc-100'}`}>{label}</button>;
   const cod = ships.filter(s => s.status === 'delivered');
   const codDone = cod.filter(s => s.cod_settled);
   const toggleCod = async s => { setBusy(true); try { await livCall('set_cod', { id: s.id, settled: !s.cod_settled }); await load(); } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); } };
@@ -3964,7 +3970,7 @@ function Livraison() {
       <PageTitle title={t('Livraison', 'التوصيل')} sub={t('Colis Yalidine : envoi, suivi, retours et paiement à la livraison', 'طرود ياليدين: الإرسال والتتبع والمرتجعات والدفع عند التسليم')}
         right={(tab === 'colis' || tab === 'confirm' || tab === 'suivi') && <div className="flex flex-wrap gap-2"><Btn v="ghost" disabled={busy} onClick={syncAll}>{busy ? '…' : t('Actualiser les statuts', 'تحديث الحالات')}</Btn><Btn v="accent" onClick={() => noSetup ? setTab('reglages') : setNewM(true)}><Icon n="plus" s={16} />{t('Nouveau colis', 'طرد جديد')}</Btn></div>} />
       <div className="mb-4 inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-sm">
-        {tabBtn('confirm', t('À confirmer', 'للتأكيد') + (toConfirm.length ? ` (${toConfirm.length})` : ''))}{tabBtn('colis', t('Colis', 'الطرود'))}{tabBtn('suivi', t('Suivi', 'التتبع') + (ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length ? ` (${ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length})` : ''))}{tabBtn('cod', t('Paiements (COD)', 'المدفوعات'))}{tabBtn('tarifs', t('Tarifs', 'التعريفات'))}{role === 'admin' && tabBtn('reglages', t('Réglages Yalidine', 'إعدادات ياليدين'))}
+        {tabBtn('confirm', t('À confirmer', 'للتأكيد') + (toConfirm.length ? ` (${toConfirm.length})` : ''))}{tabBtn('colis', t('Colis', 'الطرود'))}{tabBtn('suivi', t('Suivi', 'التتبع') + (ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length ? ` (${ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length})` : ''))}{tabBtn('cod', t('Paiements (COD)', 'المدفوعات'))}{tabBtn('tarifs', t('Tarifs', 'التعريفات'))}{tabBtn('reglages', t('Réglages Yalidine', 'إعدادات ياليدين'))}
       </div>
       {noSetup && tab !== 'reglages' && <Card className="mb-4 border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{t('Première utilisation : ouvrez « Réglages Yalidine », entrez vos clés API puis cliquez sur « Synchroniser maintenant ».', 'أول استخدام: افتح إعدادات ياليدين، أدخل المفاتيح ثم اضغط مزامنة.')}</Card>}
       {tab === 'confirm' && <Card className="overflow-hidden">
