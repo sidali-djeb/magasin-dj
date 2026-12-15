@@ -2752,6 +2752,7 @@ const PERMS = [
   { g: ['Autres pages', 'صفحات أخرى'], k: 'dash', fr: 'Tableau de bord', ar: 'لوحة القيادة', def: false },
   { g: ['Autres pages', 'صفحات أخرى'], k: 'fid', fr: 'Système de fidélité', ar: 'نظام الولاء', def: false },
   { g: ['Autres pages', 'صفحات أخرى'], k: 'bons', fr: "Bons d'achat", ar: 'قسائم الشراء', def: false },
+  { g: ['Autres pages', 'صفحات أخرى'], k: 'livraison', fr: 'Livraison (colis Yalidine)', ar: 'التوصيل (طرود ياليدين)', def: false },
 ];
 const PERM_LEGACY = { recep: 'achats', fourn: 'achats', pts: 'points' };
 const can = (role, perms, k) => {
@@ -2761,7 +2762,7 @@ const can = (role, perms, k) => {
   const lk = PERM_LEGACY[k]; if (lk && lk in pm) return !!pm[lk];
   const d = PERMS.find(x => x.k === k); return d ? d.def : false;
 };
-const NAV_NEEDS = { pos: ['pos', 'journal', 'charges'], stockv: ['stock', 'inventaire', 'achats', 'recep', 'fourn'], pts: ['pts'], dash: ['dash'], fid: ['fid'], bons: ['bons'] };
+const NAV_NEEDS = { pos: ['pos', 'journal', 'charges'], stockv: ['stock', 'inventaire', 'achats', 'recep', 'fourn'], pts: ['pts'], dash: ['dash'], fid: ['fid'], bons: ['bons'], livraison: ['livraison'] };
 const navFor = (role, perms) => (NAV[role] || []).filter(n => role !== 'vendeur' || (NAV_NEEDS[n.k] || []).some(k => can(role, perms, k)));
 function PermsModal({ u, onClose, onSaved }) {
   const { act, t, lang } = useApp();
@@ -3007,6 +3008,7 @@ const NAV = {
     { k: 'dash', fr: 'Tableau de bord', ar: 'لوحة القيادة', ic: 'dash' },
     { k: 'fid', fr: 'Système de fidélité', ar: 'نظام الولاء', ic: 'star' },
     { k: 'bons', fr: "Bons d'achat", ar: 'قسائم الشراء', ic: 'gift' },
+    { k: 'livraison', fr: 'Livraison', ar: 'التوصيل', ic: 'truck' },
     { k: 'pts', fr: 'Mes points', ar: 'نقاطي', ic: 'star' },
   ],
   fournisseur: [
@@ -3694,7 +3696,8 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
     setQ(''); setPickOpen(false);
   };
   const nq = nz(q);
-  const hits = nq.length < 2 ? [] : db.products.flatMap(p => (p.variants.length ? p.variants : []).map(v => ({ p, v }))).filter(({ p, v }) => nz(prodText(p, '') + ' ' + vLabel(v, 'fr')).includes(nq)).slice(0, 80);
+  const toks = nq.split(/\s+/).filter(Boolean);
+  const hits = nq.length < 2 ? [] : (() => { const out = []; let np = 0; for (const p of db.products) { const pt = nz([p.name, p.ar, p.sku, p.cat].join(' ')); const vs = p.variants.filter(v => { const tx = pt + ' ' + nz(vLabel(v, 'fr') + ' ' + (v.sku || '')); return toks.every(k => tx.includes(k)); }); if (vs.length) { vs.forEach(v => out.push({ p, v })); if (++np >= 40) break; } } return out; })();
   const addMany = pairs => { let arr = items; pairs.forEach(({ p, v }) => { const key = v.id; const fr = vLabel(v, 'fr'); const ex = arr.find(i => i.key === key); arr = ex ? arr : [...arr, { key, pid: p.id, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]; }); applyItems(arr); setQ(''); setPickOpen(false); };
   const hitGroups = []; hits.forEach(h => { let g = hitGroups.find(x => x.p.id === h.p.id); if (!g) { g = { p: h.p, list: [] }; hitGroups.push(g); } g.list.push(h); });
   const used = new Set(ships.filter(x => x.sale_id && x.status !== 'cancelled').map(x => x.sale_id));
@@ -3915,7 +3918,7 @@ function LivSettings({ geo, onSynced }) {
 }
 
 function Livraison() {
-  const { t, lang, money, toast } = useApp();
+  const { t, lang, money, toast, role } = useApp();
   const [tab, setTab] = useState('confirm');
   const [ships, setShips] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -3961,7 +3964,7 @@ function Livraison() {
       <PageTitle title={t('Livraison', 'التوصيل')} sub={t('Colis Yalidine : envoi, suivi, retours et paiement à la livraison', 'طرود ياليدين: الإرسال والتتبع والمرتجعات والدفع عند التسليم')}
         right={(tab === 'colis' || tab === 'confirm' || tab === 'suivi') && <div className="flex flex-wrap gap-2"><Btn v="ghost" disabled={busy} onClick={syncAll}>{busy ? '…' : t('Actualiser les statuts', 'تحديث الحالات')}</Btn><Btn v="accent" onClick={() => noSetup ? setTab('reglages') : setNewM(true)}><Icon n="plus" s={16} />{t('Nouveau colis', 'طرد جديد')}</Btn></div>} />
       <div className="mb-4 inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-sm">
-        {tabBtn('confirm', t('À confirmer', 'للتأكيد') + (toConfirm.length ? ` (${toConfirm.length})` : ''))}{tabBtn('colis', t('Colis', 'الطرود'))}{tabBtn('suivi', t('Suivi', 'التتبع') + (ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length ? ` (${ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length})` : ''))}{tabBtn('cod', t('Paiements (COD)', 'المدفوعات'))}{tabBtn('tarifs', t('Tarifs', 'التعريفات'))}{tabBtn('reglages', t('Réglages Yalidine', 'إعدادات ياليدين'))}
+        {tabBtn('confirm', t('À confirmer', 'للتأكيد') + (toConfirm.length ? ` (${toConfirm.length})` : ''))}{tabBtn('colis', t('Colis', 'الطرود'))}{tabBtn('suivi', t('Suivi', 'التتبع') + (ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length ? ` (${ships.filter(x => x.tracking && ['preparation', 'transit', 'out_for_delivery'].includes(x.status)).length})` : ''))}{tabBtn('cod', t('Paiements (COD)', 'المدفوعات'))}{tabBtn('tarifs', t('Tarifs', 'التعريفات'))}{role === 'admin' && tabBtn('reglages', t('Réglages Yalidine', 'إعدادات ياليدين'))}
       </div>
       {noSetup && tab !== 'reglages' && <Card className="mb-4 border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{t('Première utilisation : ouvrez « Réglages Yalidine », entrez vos clés API puis cliquez sur « Synchroniser maintenant ».', 'أول استخدام: افتح إعدادات ياليدين، أدخل المفاتيح ثم اضغط مزامنة.')}</Card>}
       {tab === 'confirm' && <Card className="overflow-hidden">
@@ -4037,7 +4040,7 @@ function Livraison() {
           <tbody>{!fees.length ? <tr><td colSpan="7" className="px-4 py-8 text-center text-zinc-400">{t('Pas de tarifs : synchronisez depuis « Réglages Yalidine ».', 'لا توجد تعريفات: قم بالمزامنة')}</td></tr> : fees.map(f => <tr key={f.to_wilaya_id} className="border-t border-zinc-100"><td className="px-4 py-2.5 font-medium">{String(f.to_wilaya_id).padStart(2, '0')} · {f.to_wilaya_name}</td><td className="px-4 py-2.5 text-zinc-500">{f.zone ?? '—'}</td><td className="tabular px-4 py-2.5 text-end">{rng(f, 'express_home')}</td><td className="tabular px-4 py-2.5 text-end">{rng(f, 'express_desk')}</td><td className="tabular px-4 py-2.5 text-end">{f.retour_fee != null ? money(f.retour_fee) : '—'}</td><td className="tabular px-4 py-2.5 text-end">{f.cod_percentage ?? '—'}</td><td className="tabular px-4 py-2.5 text-end">{f.insurance_percentage ?? '—'}</td></tr>)}</tbody>
         </table></div></Card>
       </>}
-      {tab === 'reglages' && <LivSettings geo={geo} onSynced={reloadGeo} />}
+      {tab === 'reglages' && role === 'admin' && <LivSettings geo={geo} onSynced={reloadGeo} />}
       {newM && geo && geo.wilayas.length > 0 && <ShipForm geo={geo} ships={ships} onClose={() => setNewM(false)} onDone={() => { setNewM(false); load(); }} />}
       {editS && geo && geo.wilayas.length > 0 && <ShipForm geo={geo} ships={ships} edit={editS} onClose={() => setEditS(null)} onDone={() => { setEditS(null); load(); }} />}
       {detail && <ShipDetail s={detail} onClose={() => setDetailId(null)} onChanged={load} onEdit={openEdit} />}
