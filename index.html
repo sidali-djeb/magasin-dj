@@ -988,6 +988,62 @@ function SupplierSelect() {
   );
 }
 
+/* ───────────────────────── Analyse des ventes (produits, couleurs, tailles) ───────────────────────── */
+function SalesAnalysis() {
+  const { db, t, money, pn, lang } = useApp();
+  const [range, setRange] = useState('30');
+  const [open, setOpen] = useState('');
+  const [view, setView2] = useState('produits');
+  const since = range === 'all' ? '' : (() => { const d = new Date(); d.setDate(d.getDate() - (Number(range) - 1)); return d.toISOString().slice(0, 10); })();
+  const vmap = useMemo(() => { const m = {}; db.products.forEach(p => p.variants.forEach(v => { m[v.id] = { p, v }; })); return m; }, [db.products]);
+  const data = useMemo(() => {
+    const prod = {}, col = {}, siz = {}, combo = {};
+    let totQ = 0, totR = 0;
+    db.sales.filter(s => !since || s.date >= since).forEach(s => s.lines.forEach(l => {
+      const q = l.qty, r = l.qty * l.price; totQ += q; totR += r;
+      const pr = prod[l.pid] || (prod[l.pid] = { q: 0, r: 0, c: {}, z: {}, v: {} });
+      pr.q += q; pr.r += r;
+      const e = vmap[l.vid]; const v = e && e.v;
+      const cl = v && v.color ? parseColor(v.color).label : '—'; const sz = v && v.size ? String(v.size) : '—';
+      const add = (o, k) => { const x = o[k] || (o[k] = { q: 0, r: 0 }); x.q += q; x.r += r; };
+      add(pr.c, cl); add(pr.z, sz); add(pr.v, cl + ' / ' + sz); add(col, cl); add(siz, sz); add(combo, (e ? pn(e.p) : l.name) + ' · ' + cl + ' / ' + sz);
+    }));
+    const arr = o => Object.entries(o).map(([k, x]) => ({ k, ...x })).sort((a, b) => b.q - a.q);
+    return { prods: Object.entries(prod).map(([pid, x]) => ({ pid, p: db.products.find(y => y.id === pid), ...x })).filter(x => x.p).sort((a, b) => b.q - a.q), cols: arr(col), sizes: arr(siz), combos: arr(combo).slice(0, 10), totQ, totR };
+  }, [db.sales, vmap, since]);
+  const Bars = ({ rows, total, limit = 8 }) => {
+    const max = Math.max(1, ...rows.map(x => x.q));
+    return <div className="space-y-1.5">{rows.slice(0, limit).map(x => <div key={x.k}><div className="mb-0.5 flex justify-between gap-2 text-xs"><span className="truncate">{x.k}</span><span className="tabular shrink-0 text-zinc-500">{x.q} · {total ? Math.round(x.q * 100 / total) : 0}% · {money(x.r)}</span></div><div className="h-1.5 rounded-full bg-zinc-100"><div className="h-1.5 rounded-full bg-zinc-900" style={{ width: (x.q / max * 100) + '%' }} /></div></div>)}{!rows.length && <div className="text-xs text-zinc-400">—</div>}</div>;
+  };
+  const chip = (k, label) => <button key={k} onClick={() => setRange(k)} className={`rounded-full px-3 py-1 text-xs font-semibold ${range === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'}`}>{label}</button>;
+  const tab = (k, label) => <button key={k} onClick={() => setView2(k)} className={`rounded-full px-3 py-1 text-xs font-semibold ${view === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'}`}>{label}</button>;
+  return (
+    <Card className="p-5 xl:col-span-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div><h2 className="font-semibold">{t('Analyse des ventes', 'تحليل المبيعات')}</h2><div className="text-xs text-zinc-500">{data.totQ} {t('articles vendus', 'قطعة مباعة')} · {money(data.totR)}</div></div>
+        <div className="flex flex-wrap gap-1.5">{chip('7', t('7 j', '7 أيام'))}{chip('30', t('30 j', '30 يوم'))}{chip('90', t('90 j', '90 يوم'))}{chip('all', t('Tout', 'الكل'))}</div>
+      </div>
+      <div className="mb-3 flex flex-wrap gap-1.5">{tab('produits', t('Produits', 'المنتجات'))}{tab('couleurs', t('Couleurs', 'الألوان'))}{tab('tailles', t('Tailles', 'المقاسات'))}{tab('combos', t('Couleur + taille', 'لون + مقاس'))}</div>
+      {view === 'produits' && <div className="divide-y divide-zinc-100">
+        {data.prods.slice(0, 15).map((x, i) => (
+          <div key={x.pid}>
+            <button type="button" onClick={() => setOpen(open === x.pid ? '' : x.pid)} className="flex w-full items-center gap-3 py-2.5 text-start text-sm hover:bg-zinc-50"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-zinc-100 text-xs font-semibold">{i + 1}</span><span className="text-lg">{x.p.emoji}</span><span className="min-w-0 flex-1 truncate">{pn(x.p)}</span><span className="tabular text-zinc-500">{x.q} {t('vendus', 'مباعة')}</span><span className="tabular w-28 text-end font-semibold">{money(x.r)}</span><span className="text-zinc-400">{open === x.pid ? '▴' : '▾'}</span></button>
+            {open === x.pid && <div className="grid gap-4 bg-zinc-50/60 p-3 sm:grid-cols-3">
+              <div><div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">{t('Couleurs', 'الألوان')}</div><Bars rows={Object.entries(x.c).map(([k, y]) => ({ k, ...y })).sort((a, b) => b.q - a.q)} total={x.q} /></div>
+              <div><div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">{t('Tailles', 'المقاسات')}</div><Bars rows={Object.entries(x.z).map(([k, y]) => ({ k, ...y })).sort((a, b) => b.q - a.q)} total={x.q} /></div>
+              <div><div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">{t('Couleur + taille', 'لون + مقاس')}</div><Bars rows={Object.entries(x.v).map(([k, y]) => ({ k, ...y })).sort((a, b) => b.q - a.q)} total={x.q} limit={6} /></div>
+            </div>}
+          </div>
+        ))}
+        {!data.prods.length && <div className="py-6 text-center text-sm text-zinc-400">{t('Aucune vente sur cette période', 'لا مبيعات في هذه الفترة')}</div>}
+      </div>}
+      {view === 'couleurs' && <Bars rows={data.cols} total={data.totQ} limit={20} />}
+      {view === 'tailles' && <Bars rows={data.sizes} total={data.totQ} limit={20} />}
+      {view === 'combos' && <Bars rows={data.combos} total={data.totQ} limit={10} />}
+    </Card>
+  );
+}
+
 /* ───────────────────────── Tableau de bord ───────────────────────── */
 function Dashboard() {
   const { db, t, money, pn, lang, setView } = useApp();
@@ -1032,12 +1088,7 @@ function Dashboard() {
             ))}
           </div>
         </Card>
-        <Card className="p-5">
-          <h2 className="mb-3 font-semibold">{t('Produits les plus vendus', 'الأكثر مبيعاً')}</h2>
-          <ol className="space-y-2.5">
-            {top.map((x, i) => <li key={x.p.id} className="flex items-center gap-3 text-sm"><span className="grid h-6 w-6 place-items-center rounded-full bg-zinc-100 text-xs font-semibold">{i + 1}</span><span className="text-lg">{x.p.emoji}</span><span className="truncate">{pn(x.p)}</span><span className="tabular ms-auto text-zinc-500">{x.q} {t('vendus', 'مباعة')}</span></li>)}
-          </ol>
-        </Card>
+        <SalesAnalysis />
         <Card className="p-5 xl:col-span-2">
           <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">{t('Alertes de réassort', 'تنبيهات إعادة التخزين')}</h2><Btn v="ghost" onClick={() => setView('achat')}>{t('Ouvrir Achat', 'فتح المشتريات')}<Icon n="arrow" s={14} className="rtl:rotate-180" /></Btn></div>
           {low.length === 0 ? <p className="text-sm text-zinc-500">{t('Aucune alerte', 'لا توجد تنبيهات')}</p> :
@@ -1972,18 +2023,32 @@ function ClientImportModal({ onClose }) {
   const { db, act, t, toast } = useApp();
   const [plan, setPlan] = useState(null); const [fileName, setFileName] = useState('');
   const onFile = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; setFileName(f.name); const rows = parseCSV(await f.text()); if (!rows.length) { toast(t('Fichier vide ou illisible', 'ملف فارغ أو غير مقروء'), 'err'); setPlan(null); return; } setPlan(planClients(db, rows)); };
+  const [prog, setProg] = useState('');
   const run = async () => {
     const errs = []; let created = 0, updated = 0;
+    const mk = g => { const f = { name: g.name }; if (g.phone) f.phone = g.phone; if (g.email) f.email = g.email; if (g.address) f.address = g.address; if (g.wilaya) f.wilaya = g.wilaya; if (g.commune) f.commune = g.commune; return f; };
     const done = await act(async () => {
-      for (const g of plan.list) {
+      const news = plan.list.filter(g => !g.existing && !(g.pts > 0));
+      const rest = plan.list.filter(g => g.existing || g.pts > 0);
+      for (let i = 0; i < news.length; i += 200) {
+        const part = news.slice(i, i + 200);
+        setProg(`${Math.min(i + 200, news.length)} / ${news.length}`);
+        try { await must(sb.from('clients').insert(part.map(mk))); created += part.length; }
+        catch (e) {
+          for (const g of part) { try { await must(sb.from('clients').insert(mk(g))); created++; } catch (e2) { errs.push(`${g.name}: ${errText(e2, t)}`); } }
+        }
+        await new Promise(r => setTimeout(r, 0));
+      }
+      for (const g of rest) {
         try {
-          const fields = {}; if (g.phone) fields.phone = g.phone; if (g.email) fields.email = g.email; if (g.address) fields.address = g.address; if (g.wilaya) fields.wilaya = g.wilaya; if (g.commune) fields.commune = g.commune;
+          const fields = mk(g); delete fields.name;
           if (g.existing) { if (Object.keys(fields).length) await must(sb.from('clients').update(fields).eq('id', g.existing.id)); updated++; }
           else { const row = await must(sb.from('clients').insert({ name: g.name, ...fields }).select('id').single()); created++; if (g.pts > 0) await must(sb.rpc('adjust_points', { p_client_id: row.id, p_delta: g.pts, p_note: 'Import clients' })); }
         } catch (e) { errs.push(`${g.name}: ${errText(e, t)}`); }
       }
+      setProg('');
     }, null);
-    if (done) { if (errs.length) toast(t(`${created} créé(s), ${updated} mis à jour, ${errs.length} erreur(s) : ${errs[0]}`, `${created} جديد، ${updated} محدّث، ${errs.length} أخطاء: ${errs[0]}`), 'err'); else toast(t(`Import terminé : ${created} client(s) créé(s), ${updated} mis à jour`, `اكتمل الاستيراد: ${created} زبون جديد، ${updated} محدّث`)); onClose(); }
+    if (done) { if (errs.length) toast(t(`${created} créé(s), ${updated} mis à jour, ${errs.length} erreur(s) : ${errs[0]}`, `${created} جديد، ${updated} محدّث، ${errs.length} أخطاء: ${errs[0]}`), 'err'); else toast(t(`Import terminé : ${created} créé(s), ${updated} mis à jour`, `اكتمل الاستيراد: ${created} جديد، ${updated} محدّث`)); onClose(); }
   };
   return (
     <Modal title={t('Importer des clients', 'استيراد الزبائن')} onClose={onClose} wide>
@@ -1995,7 +2060,7 @@ function ClientImportModal({ onClose }) {
           <div className="max-h-48 divide-y divide-zinc-100 overflow-y-auto text-xs">{plan.list.slice(0, 80).map(g => <div key={g.key} className="flex items-center justify-between gap-2 py-1"><span className="truncate font-medium">{g.name}</span><span className="truncate text-zinc-500">{g.phone || g.email || '—'}</span><span className="shrink-0 text-zinc-500">{g.existing ? t('complété', 'تحديث') : t('nouveau', 'جديد')}{g.pts > 0 && !g.existing ? ` · ${g.pts} pts` : ''}</span></div>)}</div>
         </div>}
       </div>
-      <div className="mt-4 flex justify-end gap-2"><Btn v="ghost" onClick={onClose}>{t('Annuler', 'إلغاء')}</Btn><Btn disabled={!plan || !plan.list.length} onClick={run}><Icon n="check" s={14} />{t('Importer', 'استيراد')}</Btn></div>
+      <div className="mt-4 flex justify-end gap-2"><Btn v="ghost" onClick={onClose}>{t('Annuler', 'إلغاء')}</Btn><Btn disabled={!plan || !plan.list.length || !!prog} onClick={run}><Icon n="check" s={14} />{prog ? prog : t('Importer', 'استيراد')}</Btn></div>
     </Modal>
   );
 }
