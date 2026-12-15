@@ -101,7 +101,7 @@ const CATS = ['Hommes', 'Femmes', 'Enfants', 'Accessoires'];
 const CAT_AR = { Hommes: 'رجال', Femmes: 'نساء', Enfants: 'أطفال', Accessoires: 'إكسسوارات', Toutes: 'الكل' };
 const ROLE_LABEL = { admin: ['Magasin · Admin', 'المتجر · المدير'], vendeur: ['Caisse · Vendeur', 'الصندوق · البائع'], fournisseur: ['Portail · Fournisseur', 'بوابة · المورد'], client: ['Boutique · Client', 'المتجر · الزبون'] };
 
-const DEFAULT_RULES = { perDA: 100, redeemValue: 1, tiers: { Silver: 1000, Gold: 3000 }, mult: { Bronze: 1, Silver: 1.25, Gold: 1.5 }, disc: { Bronze: 0, Silver: 3, Gold: 5 } };
+const DEFAULT_RULES = { perDA: 100, redeemValue: 1, tiers: { Silver: 1000, Gold: 3000 }, mult: { Bronze: 1, Silver: 1.25, Gold: 1.5 }, disc: { Bronze: 0, Silver: 3, Gold: 5 }, rewardThreshold: 20000, rewardPct: 15 };
 const tierOf = (earned, r) => earned >= r.tiers.Gold ? 'Gold' : earned >= r.tiers.Silver ? 'Silver' : 'Bronze';
 
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -208,7 +208,7 @@ async function loadAll(role) {
   const sizeIdx = z => { const i = SIZE_ORDER.indexOf(z); return i < 0 ? 999 : i; };
   Object.values(byP).forEach(list => list.sort((a, b) => (a.color || '').localeCompare(b.color || '') || sizeIdx(a.size) - sizeIdx(b.size)));
   const uniqJoin = (list, k) => [...new Set((list || []).map(v => v[k]).filter(Boolean))].join(', ');
-  const clients = cls.map(c => ({ id: c.id, name: c.name, email: c.email || '', phone: c.phone || '', address: c.address || '', wilaya: c.wilaya || '', commune: c.commune || '', earned: c.points_earned_total, pts: c.points_balance, spend: Number(c.total_spent) }));
+  const clients = cls.map(c => ({ id: c.id, name: c.name, email: c.email || '', phone: c.phone || '', address: c.address || '', wilaya: c.wilaya || '', commune: c.commune || '', earned: c.points_earned_total, pts: c.points_balance, spend: Number(c.total_spent), rewardProgress: Number(c.reward_progress || 0), rewardReady: !!c.reward_ready }));
   const cname = Object.fromEntries(clients.map(c => [c.id, c.name]));
   const r = rl[0];
   return {
@@ -236,7 +236,7 @@ async function loadAll(role) {
       lines: (x.purchase_order_items || []).map(i => ({ id: i.id, pid: i.product_id, vid: i.variant_id, qty: i.qty, received: i.received_qty, cost: Number(i.unit_cost) })),
     })),
     vouchers: vs.map(v => ({ id: v.id, code: v.code, kind: v.kind, type: v.discount_type, value: Number(v.value), minTotal: Number(v.min_total), expires: v.expires_at, limit: v.usage_limit, used: v.used_count, active: v.active })),
-    rules: r ? { perDA: r.points_per_da, redeemValue: Number(r.redeem_value), tiers: { Silver: r.silver_threshold, Gold: r.gold_threshold }, mult: { Bronze: 1, Silver: Number(r.mult_silver), Gold: Number(r.mult_gold) }, disc: { Bronze: 0, Silver: Number(r.disc_silver), Gold: Number(r.disc_gold) } } : DEFAULT_RULES,
+    rules: r ? { perDA: r.points_per_da, redeemValue: Number(r.redeem_value), tiers: { Silver: r.silver_threshold, Gold: r.gold_threshold }, mult: { Bronze: 1, Silver: Number(r.mult_silver), Gold: Number(r.mult_gold) }, disc: { Bronze: 0, Silver: Number(r.disc_silver), Gold: Number(r.disc_gold) }, rewardThreshold: Number(r.reward_threshold || 20000), rewardPct: Number(r.reward_pct || 15) } : DEFAULT_RULES,
   };
 }
 
@@ -619,6 +619,8 @@ function checkVoucher(code, vouchers, subtotal, t) {
   return { v, disc };
 }
 
+const rewardOf = (c, r) => { const thr = (r && r.rewardThreshold) || 20000, pct = (r && r.rewardPct) || 15; if (!c) return null; const prog = Number(c.rewardProgress) || 0; return { thr, pct, ready: !!c.rewardReady, progress: prog, left: Math.max(0, thr - prog), ratio: Math.min(100, Math.round(prog * 100 / thr)) }; };
+
 function quoteSale(db, { cart, clientId, code, usePts }, t) {
   const lines = cart.map(l => { const p = db.products.find(x => x.id === l.pid); const v = p && p.variants.find(x => x.id === l.vid); if (!v) return null; const fr = vLabel(v, 'fr'), ar = vLabel(v, 'ar'); return { pid: p.id, vid: v.id, name: p.name + (fr ? ` (${fr})` : ''), ar: p.ar + (ar ? ` (${ar})` : ''), qty: l.qty, price: (l.price !== undefined && l.price !== null && l.price !== '' && +l.price >= 0) ? Math.round(+l.price) : v.price, stock: v.stock }; }).filter(Boolean);
   const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);
@@ -627,14 +629,16 @@ function quoteSale(db, { cart, clientId, code, usePts }, t) {
   const r = db.rules;
   const tier = client ? tierOf(client.earned, r) : 'Bronze';
   const voucherDisc = vr && vr.disc ? vr.disc : 0;
-  const tierDisc = Math.round((subtotal - voucherDisc) * r.disc[tier] / 100);
+  const rw = rewardOf(client, r);
+  const rewardApplied = !!(rw && rw.ready);
+  const tierDisc = Math.round((subtotal - voucherDisc) * Math.max(r.disc[tier], rewardApplied ? rw.pct : 0) / 100);
   const afterDisc = Math.max(0, subtotal - voucherDisc - tierDisc);
   const pointsUsed = client ? Math.max(0, Math.min(Math.floor(usePts || 0), client.pts, Math.floor(afterDisc / r.redeemValue))) : 0;
   const pointsDisc = pointsUsed * r.redeemValue;
   const total = Math.max(0, afterDisc - pointsDisc);
   const pointsEarned = client ? Math.floor(Math.floor(total / r.perDA) * r.mult[tier]) : 0;
   const stockErr = lines.find(l => l.qty > l.stock) || null;
-  return { lines, subtotal, client, tier, vr, voucherDisc, tierDisc, pointsUsed, pointsDisc, total, pointsEarned, stockErr, error: vr && vr.error ? vr.error : null };
+  return { lines, subtotal, client, tier, rewardApplied, rewardPct: rw ? rw.pct : 0, vr, voucherDisc, tierDisc, pointsUsed, pointsDisc, total, pointsEarned, stockErr, error: vr && vr.error ? vr.error : null };
 }
 
 /* ───────────────────────── Icônes (tracé SVG maison, sans dépendance) ───────────────────────── */
@@ -2000,8 +2004,8 @@ function Fidelite() {
   const [importingC, setImportingC] = useState(false);
   const r = db.rules;
   const [editC, setEditC] = useState(null);
-  const [f, setF] = useState(() => ({ perDA: r.perDA, redeemValue: r.redeemValue, silver: r.tiers.Silver, gold: r.tiers.Gold, mS: r.mult.Silver, mG: r.mult.Gold, dS: r.disc.Silver, dG: r.disc.Gold }));
-  const saveRules = () => act(() => must(sb.from('loyalty_rules').update({ points_per_da: Math.max(1, Math.floor(+f.perDA) || 100), redeem_value: +f.redeemValue || 1, silver_threshold: Math.max(0, Math.floor(+f.silver) || 0), gold_threshold: Math.max(0, Math.floor(+f.gold) || 0), mult_silver: +f.mS || 1, mult_gold: +f.mG || 1, disc_silver: +f.dS || 0, disc_gold: +f.dG || 0 }).eq('id', 1)), t('Règles de fidélité enregistrées', 'تم حفظ قواعد الولاء'));
+  const [f, setF] = useState(() => ({ perDA: r.perDA, redeemValue: r.redeemValue, silver: r.tiers.Silver, gold: r.tiers.Gold, mS: r.mult.Silver, mG: r.mult.Gold, dS: r.disc.Silver, dG: r.disc.Gold, rT: r.rewardThreshold, rP: r.rewardPct }));
+  const saveRules = () => act(() => must(sb.from('loyalty_rules').update({ points_per_da: Math.max(1, Math.floor(+f.perDA) || 100), redeem_value: +f.redeemValue || 1, silver_threshold: Math.max(0, Math.floor(+f.silver) || 0), gold_threshold: Math.max(0, Math.floor(+f.gold) || 0), mult_silver: +f.mS || 1, mult_gold: +f.mG || 1, disc_silver: +f.dS || 0, disc_gold: +f.dG || 0, reward_threshold: Math.max(1, +f.rT || 20000), reward_pct: Math.min(100, Math.max(0, +f.rP || 0)) }).eq('id', 1)), t('Règles de fidélité enregistrées', 'تم حفظ قواعد الولاء'));
   const tiers = { Bronze: 0, Silver: 0, Gold: 0 };
   db.clients.forEach(c => { tiers[tierOf(c.earned, r)]++; });
   const adjust = (id, n) => act(() => must(sb.rpc('adjust_points', { p_client_id: id, p_delta: n, p_note: 'Ajustement manuel' })), t('Points mis à jour', 'تم تحديث النقاط'));
@@ -2031,6 +2035,8 @@ function Fidelite() {
             {numF(t('×Points Gold', 'نقاط الذهبي ×'), 'mG', 0.05)}
             {numF(t('Remise Silver %', 'خصم الفضي %'), 'dS')}
             {numF(t('Remise Gold %', 'خصم الذهبي %'), 'dG')}
+            {numF(t('Cumul pour remise (DA)', 'المبلغ المتراكم للخصم (د.ج)'), 'rT')}
+            {numF(t('Remise prochain achat %', 'خصم الشراء القادم %'), 'rP')}
           </div>
           <Btn className="mt-4 w-full" onClick={saveRules}><Icon n="check" s={14} />{t('Enregistrer les règles', 'حفظ القواعد')}</Btn>
         </Card>
@@ -2046,7 +2052,7 @@ function Fidelite() {
               <tbody className="divide-y divide-zinc-100">
                 {db.clients.map(c => { const tr = tierOf(c.earned, r); return (
                   <tr key={c.id} className="hover:bg-zinc-50">
-                    <td className="px-4 py-3"><div className="font-medium">{c.name}</div><div className="text-xs text-zinc-500">{c.phone}</div></td>
+                    <td className="px-4 py-3"><div className="font-medium">{c.name}</div><div className="text-xs text-zinc-500">{c.phone}</div>{(() => { const rw = rewardOf(c, r); return <div className={`text-[11px] ${rw.ready ? 'font-semibold text-emerald-700' : 'text-amber-700'}`}>{rw.ready ? `🎁 −${rw.pct}% ${t('prochain achat', 'الشراء القادم')}` : `${t('Reste', 'بقي')} ${money(rw.left)}`}</div>; })()}</td>
                     <td className="px-4 py-3"><Badge tone={tierTone[tr]}>{tr}</Badge></td>
                     <td className="tabular px-4 py-3 font-semibold">{fmtNum(c.pts)} pts</td>
                     <td className="tabular px-4 py-3 text-zinc-500">{fmtNum(c.earned)}</td>
@@ -2159,10 +2165,25 @@ function Bons() {
 /* ───────────────────────── Caisse (Vendeur) ───────────────────────── */
 let DZ_PROMISE = null;
 const loadDZ = () => DZ_PROMISE || (DZ_PROMISE = fetch('https://cdn.jsdelivr.net/npm/geoalgeria/data/ecommerce/communes.json').then(r => { if (!r.ok) throw new Error('dz'); return r.json(); }).catch(e => { DZ_PROMISE = null; throw e; }));
+function RewardBar({ c, compact }) {
+  const { t, money, db } = useApp();
+  const rw = rewardOf(c, db.rules);
+  if (!rw) return null;
+  return (
+    <div className={`rounded-xl border px-3 py-2 text-xs ${rw.ready ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50/60 text-amber-900'}`}>
+      {rw.ready
+        ? <div className="font-semibold">🎁 {t(`Remise ${rw.pct}% disponible sur cet achat`, `خصم ${rw.pct}% متاح على هذه العملية`)}</div>
+        : <div className="font-semibold">{t(`Plus que ${money(rw.left)} pour obtenir ${rw.pct}% de remise sur le prochain achat`, `بقي ${money(rw.left)} للحصول على خصم ${rw.pct}% على الشراء القادم`)}</div>}
+      {!rw.ready && !compact && <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-amber-100"><div className="h-2 rounded-full bg-amber-500 transition-all" style={{ width: rw.ratio + '%' }} /></div>}
+      {!rw.ready && !compact && <div className="mt-1 tabular text-[11px] opacity-70">{money(rw.progress)} / {money(rw.thr)}</div>}
+    </div>
+  );
+}
 function ClientSearch({ value, onChange }) {
   const { db, t } = useApp();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (!value) { setQ(''); setOpen(false); } }, [value]);
   const sel = db.clients.find(c => c.id === value);
   const norm = x => String(x || '').toLowerCase();
   const hits = smartFind(db.clients, q, c => `${c.name} ${c.phone} ${String(c.phone || '').replace(/\D/g, '')} ${c.email}`).slice(0, 8);
@@ -2393,7 +2414,7 @@ function POS() {
             </div>); })}
         </div>
         {!exch && <div className="mt-4 space-y-3">
-          <div><span className="mb-1 block text-xs font-medium text-zinc-500">{t('Client (fidélité)', 'الزبون (الولاء)')}</span><div className="flex gap-2"><div className="min-w-0 flex-1"><ClientSearch value={clientId} onChange={id => { setClientId(id); setUsePts(0); }} /></div><Btn v="soft" onClick={() => setNewClient(true)} className="shrink-0"><Icon n="plus" s={14} />{t('Client', 'زبون')}</Btn></div></div>
+          <div><span className="mb-1 block text-xs font-medium text-zinc-500">{t('Client (fidélité)', 'الزبون (الولاء)')}</span><div className="flex gap-2"><div className="min-w-0 flex-1"><ClientSearch value={clientId} onChange={id => { setClientId(id); setUsePts(0); }} /></div><Btn v="soft" onClick={() => setNewClient(true)} className="shrink-0"><Icon n="plus" s={14} />{t('Client', 'زبون')}</Btn></div>{client && <div className="mt-2"><RewardBar c={client} /></div>}</div>
           <div className="flex gap-2"><Input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder={t('Bon / code promo', 'قسيمة / رمز')} className="font-mono" /></div>
           {code && qt.vr && qt.vr.error && <div className="text-xs text-rose-600">{qt.vr.error}</div>}
           {code && qt.vr && qt.vr.v && <div className="text-xs text-emerald-700">✓ {qt.vr.v.code} · −{money(qt.vr.disc)}</div>}
@@ -2519,7 +2540,7 @@ function Storefront() {
   const tierNow = client ? tierOf(client.earned, rules) : null;
   const order = async () => {
     const sale = await checkout({ channel: 'Web', cart, clientId: clientId || null, code, usePts: Number(usePts) || 0 });
-    if (sale) { setCart([]); setCode(''); setUsePts(0); setOpen(false); }
+    if (sale) { setCart([]); setCode(''); setUsePts(0); setOpen(false); if (role !== 'client') setClientId(''); }
   };
   return (
     <div>
@@ -2540,6 +2561,7 @@ function Storefront() {
                   <option value="">{t('Invité (sans points)', 'ضيف (بدون نقاط)')}</option>
                   {db.clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select></div>}
+            {client && rewardOf(client, rules) && <div className="mt-2 rounded-lg bg-white/15 px-2 py-1 text-[11px] text-white">{rewardOf(client, rules).ready ? `🎁 ${t('Remise', 'خصم')} ${rewardOf(client, rules).pct}% ${t('sur cet achat', 'على هذه العملية')}` : `${t('Plus que', 'بقي')} ${money(rewardOf(client, rules).left)} ${t('pour', 'للحصول على')} ${rewardOf(client, rules).pct}%`}</div>}
             {client && <div className="mt-2 flex items-center gap-2 text-xs text-white/80"><Badge tone="dark">{tierNow}</Badge><span className="tabular">{fmtNum(client.pts)} pts · {money(client.pts * rules.redeemValue)}</span></div>}
           </div>
         </div>
@@ -2643,6 +2665,7 @@ function MesPoints() {
               <div className="mb-2 flex justify-between text-xs text-zinc-500"><span>{t('Progression', 'التقدم')}</span><span className="tabular">{next ? `${fmtNum(c.earned)} / ${fmtNum(next.at)} pts → ${next.k}` : t('Niveau maximum atteint', 'أعلى مستوى')}</span></div>
               <div className="h-2.5 overflow-hidden rounded-full bg-zinc-100"><div className="h-2.5 rounded-full bg-gradient-to-r from-zinc-700 to-zinc-900 transition-all duration-700" style={{ width: `${pct}%` }} /></div>
             </div>
+            <div className="mt-5"><RewardBar c={c} /></div>
             <div className="mt-5 flex flex-wrap gap-2">{perks[tier].map(p => <span key={p} className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-700">✓ {p}</span>)}</div>
           </Card>
           <Card className="p-5">
@@ -3665,10 +3688,11 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
     const key = v.id; const fr = vLabel(v, 'fr');
     const ex = items.find(i => i.key === key);
     applyItems(ex ? items.map(i => i.key === key ? { ...i, qty: i.qty + 1 } : i) : [...items, { key, pid: p.id, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]);
-    setQ('');
   };
   const nq = nz(q);
-  const hits = nq.length < 2 ? [] : db.products.flatMap(p => (p.variants.length ? p.variants : []).map(v => ({ p, v }))).filter(({ p, v }) => nz(prodText(p, '') + ' ' + vLabel(v, 'fr')).includes(nq)).slice(0, 8);
+  const hits = nq.length < 2 ? [] : db.products.flatMap(p => (p.variants.length ? p.variants : []).map(v => ({ p, v }))).filter(({ p, v }) => nz(prodText(p, '') + ' ' + vLabel(v, 'fr')).includes(nq)).slice(0, 80);
+  const addMany = pairs => { let arr = items; pairs.forEach(({ p, v }) => { const key = v.id; const fr = vLabel(v, 'fr'); const ex = arr.find(i => i.key === key); arr = ex ? arr : [...arr, { key, pid: p.id, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]; }); applyItems(arr); setQ(''); };
+  const hitGroups = []; hits.forEach(h => { let g = hitGroups.find(x => x.p.id === h.p.id); if (!g) { g = { p: h.p, list: [] }; hitGroups.push(g); } g.list.push(h); });
   const used = new Set(ships.filter(x => x.sale_id && x.status !== 'cancelled').map(x => x.sale_id));
   const sales = db.sales.filter(s => !used.has(s.id)).slice(0, 150);
   const pickSale = id => {
@@ -3745,7 +3769,9 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
         {!f.desk && <Field label={t('Adresse', 'العنوان')}><Input value={f.address} onChange={e => set({ address: e.target.value })} /></Field>}
         <Field label={t('Produits de la plateforme', 'منتجات المنصة')}>
           <Input value={q} placeholder={t('Rechercher un produit (nom, SKU, couleur, taille)…', 'ابحث عن منتج…')} onChange={e => setQ(e.target.value)} />
-          {hits.length > 0 && <div className="mt-1 max-h-56 overflow-auto rounded-xl border border-zinc-200 bg-white">{hits.map(({ p, v }) => <button type="button" key={v.id} onClick={() => addItem(p, v)} className="flex w-full items-center justify-between gap-2 border-b border-zinc-100 px-3 py-2 text-start text-sm hover:bg-zinc-50"><PImg src={imgOf(p.id, v.id)} /><span className="min-w-0 flex-1">{p.name}{vLabel(v, 'fr') ? ' · ' + vLabel(v, 'fr') : ''}</span><span className="tabular text-xs text-zinc-500">{money(v.price)} · {t('stock', 'مخزون')} {v.stock}</span></button>)}</div>}
+          {hits.length > 0 && <div className="mt-1 max-h-80 overflow-auto rounded-xl border border-zinc-200 bg-white">{hitGroups.map(g => <div key={g.p.id} className="border-b border-zinc-200 last:border-0">
+            {g.list.length > 1 && <button type="button" onClick={() => addMany(g.list)} className="flex w-full items-center gap-2 bg-zinc-50 px-3 py-2 text-start text-xs font-semibold text-zinc-700 hover:bg-zinc-100"><PImg src={imgOf(g.p.id, g.list[0].v.id)} /><span className="min-w-0 flex-1 truncate">{g.p.name}</span><span className="rounded-full bg-zinc-900 px-2.5 py-1 text-[11px] text-white">+ {t('Tout ajouter', 'إضافة الكل')} ({g.list.length})</span></button>}
+            {g.list.map(({ p, v }) => <button type="button" key={v.id} onClick={() => addItem(p, v)} className="flex w-full items-center justify-between gap-2 border-t border-zinc-100 px-3 py-2 text-start text-sm hover:bg-zinc-50"><PImg src={imgOf(p.id, v.id)} /><span className="min-w-0 flex-1">{p.name}{vLabel(v, 'fr') ? ' · ' + vLabel(v, 'fr') : ''}</span><span className="tabular text-xs text-zinc-500">{money(v.price)} · {t('stock', 'مخزون')} {v.stock}</span></button>)}</div>)}</div>}
           {items.length > 0 && <div className="mt-2 space-y-1">{items.map(i => <div key={i.key} className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-1.5 text-sm"><PImg src={imgOf(i.pid, i.key)} /><span className="min-w-0 flex-1 truncate">{i.name}</span><input type="number" min="1" value={i.qty} onChange={e => applyItems(items.map(x => x.key === i.key ? { ...x, qty: Math.max(1, Math.floor(+e.target.value) || 1) } : x))} className="w-14 rounded-lg border border-zinc-200 px-2 py-1 text-center" /><span className="tabular w-24 text-end">{money(i.qty * i.price)}</span><button type="button" onClick={() => applyItems(items.filter(x => x.key !== i.key))} className="text-rose-600">✕</button></div>)}</div>}
         </Field>
         <Field label={t('Produits (150 caractères max)', 'المنتجات (150 حرفاً كحد أقصى)')}><Input value={f.product_list} maxLength={150} onChange={e => set({ product_list: e.target.value })} /></Field>
