@@ -988,6 +988,41 @@ function SupplierSelect() {
   );
 }
 
+/* ───────────────────────── Bénéfice (tableau de bord) ───────────────────────── */
+function ProfitCard() {
+  const { db, t, money, pn } = useApp();
+  const [range, setRange] = useState('30');
+  const since = range === 'all' ? '' : (() => { const d = new Date(); d.setDate(d.getDate() - (Number(range) - 1)); return d.toISOString().slice(0, 10); })();
+  const d = useMemo(() => {
+    const cost = {}; db.products.forEach(p => { cost[p.id] = p.cost || 0; });
+    let rev = 0, cogs = 0, noCost = 0; const byP = {};
+    db.sales.filter(x => !since || x.date >= since).forEach(x => {
+      rev += x.total;
+      x.lines.forEach(l => { const c = (cost[l.pid] || 0) * l.qty; cogs += c; if (!cost[l.pid]) noCost += l.qty; const e = byP[l.pid] || (byP[l.pid] = { q: 0, r: 0, c: 0 }); e.q += l.qty; e.r += l.qty * l.price; e.c += c; });
+    });
+    const ch = (db.expenses || []).filter(e => !since || locDay(e.at) >= since).reduce((a, e) => a + e.amount, 0);
+    const top = Object.entries(byP).map(([pid, e]) => ({ p: db.products.find(y => y.id === pid), ...e, m: e.r - e.c })).filter(x => x.p).sort((a, b) => b.m - a.m).slice(0, 5);
+    return { rev, cogs, gross: rev - cogs, ch, net: rev - cogs - ch, noCost, top };
+  }, [db.sales, db.products, db.expenses, since]);
+  const chip = (k, label) => <button key={k} onClick={() => setRange(k)} className={`rounded-full px-3 py-1 text-xs font-semibold ${range === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'}`}>{label}</button>;
+  const pct = d.rev ? Math.round(d.gross * 100 / d.rev) : 0;
+  return (
+    <Card className="mt-4 p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{t('Bénéfice', 'الأرباح')}</h2><div className="flex flex-wrap gap-1.5">{chip('7', t('7 j', '7 أيام'))}{chip('30', t('30 j', '30 يوم'))}{chip('90', t('90 j', '90 يوم'))}{chip('all', t('Tout', 'الكل'))}</div></div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <Kpi label={t('Ventes', 'المبيعات')} value={money(d.rev)} icon="chart" tone="blue" />
+        <Kpi label={t('Coût des articles vendus', 'تكلفة المبيعات')} value={money(d.cogs)} icon="box" tone="amber" />
+        <Kpi label={t('Marge brute', 'الهامش الإجمالي')} value={money(d.gross)} icon="chart" tone="green" hint={`${pct}%`} />
+        <Kpi label={t('Charges', 'المصاريف')} value={money(d.ch)} icon="receipt" tone="violet" />
+        <Kpi label={t('Bénéfice net', 'الربح الصافي')} value={money(d.net)} icon="star" tone={d.net >= 0 ? 'green' : 'violet'} hint={t('marge − charges', 'الهامش − المصاريف')} />
+      </div>
+      {d.noCost > 0 && <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{t(`${d.noCost} article(s) vendu(s) n’ont pas de prix de revient : le bénéfice est surestimé. Renseignez le coût dans la fiche produit.`, `${d.noCost} قطعة مباعة بدون سعر التكلفة: الربح مبالغ فيه. أدخل التكلفة في بطاقة المنتج.`)}</div>}
+      {d.top.length > 0 && <div className="mt-4"><div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">{t('Produits les plus rentables', 'المنتجات الأكثر ربحاً')}</div>
+        <div className="divide-y divide-zinc-100">{d.top.map(x => <div key={x.p.id} className="flex items-center gap-3 py-2 text-sm"><span className="text-lg">{x.p.emoji}</span><span className="min-w-0 flex-1 truncate">{pn(x.p)}</span><span className="tabular text-zinc-500">{x.q} {t('vendus', 'مباعة')}</span><span className="tabular w-28 text-end font-semibold">{money(x.m)}</span></div>)}</div></div>}
+    </Card>
+  );
+}
+
 /* ───────────────────────── Analyse des ventes (produits, couleurs, tailles) ───────────────────────── */
 function SalesAnalysis() {
   const { db, t, money, pn, lang } = useApp();
@@ -1072,6 +1107,7 @@ function Dashboard() {
         <Kpi label={t('Points fidélité actifs', 'نقاط الولاء النشطة')} value={fmtNum(activePts)} icon="star" tone="violet" hint={`${db.clients.length} ${t('clients', 'زبائن')}`} />
         <Kpi label={t("Bons d'achat utilisés", 'قسائم مستعملة')} value={redeemed} icon="gift" tone="amber" hint={`${db.vouchers.filter(v => v.active).length} ${t('actifs', 'نشطة')}`} />
       </div>
+      <ProfitCard />
       <div className="mt-4 grid gap-4 xl:grid-cols-3">
         <Card className="p-5 xl:col-span-2">
           <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold">{t('Ventes des 7 derniers jours', 'مبيعات آخر 7 أيام')}</h2><Badge>{money(days.reduce((a, d) => a + d.v, 0))}</Badge></div>
