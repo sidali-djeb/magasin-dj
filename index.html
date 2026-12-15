@@ -2004,6 +2004,7 @@ function Fidelite() {
   const [importingC, setImportingC] = useState(false);
   const r = db.rules;
   const [editC, setEditC] = useState(null);
+  const [cq, setCq] = useState('');
   const [f, setF] = useState(() => ({ perDA: r.perDA, redeemValue: r.redeemValue, silver: r.tiers.Silver, gold: r.tiers.Gold, mS: r.mult.Silver, mG: r.mult.Gold, dS: r.disc.Silver, dG: r.disc.Gold, rT: r.rewardThreshold, rP: r.rewardPct }));
   const saveRules = () => act(() => must(sb.from('loyalty_rules').update({ points_per_da: Math.max(1, Math.floor(+f.perDA) || 100), redeem_value: +f.redeemValue || 1, silver_threshold: Math.max(0, Math.floor(+f.silver) || 0), gold_threshold: Math.max(0, Math.floor(+f.gold) || 0), mult_silver: +f.mS || 1, mult_gold: +f.mG || 1, disc_silver: +f.dS || 0, disc_gold: +f.dG || 0, reward_threshold: Math.max(1, +f.rT || 20000), reward_pct: Math.min(100, Math.max(0, +f.rP || 0)) }).eq('id', 1)), t('Règles de fidélité enregistrées', 'تم حفظ قواعد الولاء'));
   const tiers = { Bronze: 0, Silver: 0, Gold: 0 };
@@ -2044,13 +2045,14 @@ function Fidelite() {
           {editC && <AddClientModal c={editC} onClose={() => setEditC(null)} />}
           <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3"><span className="font-semibold">{t('Comptes clients', 'حسابات الزبائن')}</span><div className="flex gap-1.5"><Btn v="soft" className="!px-2.5 !py-1 text-xs" onClick={() => exportClients(db)}><Icon n="download" s={13} />{t('Exporter', 'تصدير')}</Btn>{role === 'admin' && <Btn v="soft" className="!px-2.5 !py-1 text-xs" onClick={() => setImportingC(true)}><Icon n="upload" s={13} />{t('Importer', 'استيراد')}</Btn>}<Btn v="soft" className="!px-2.5 !py-1 text-xs" onClick={() => setEditC({ id: null, name: '', phone: '', email: '', address: '', wilaya: '', commune: '', _new: true })}><Icon n="plus" s={13} />{t('Client', 'زبون')}</Btn></div></div>
           {importingC && <ClientImportModal onClose={() => setImportingC(false)} />}
+          <div className="relative border-b border-zinc-100 px-5 py-3"><Icon n="search" s={15} className="absolute start-8 top-5 text-zinc-400" /><Input value={cq} onChange={e => setCq(e.target.value)} placeholder={t('Rechercher un client : nom ou téléphone…', 'ابحث عن زبون: الاسم أو الهاتف…')} className="ps-9" /></div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500"><tr>
                 {[t('Client', 'الزبون'), t('Palier', 'الفئة'), t('Solde', 'الرصيد'), t('Cumul gagné', 'المجموع المكتسب'), t('Dépenses', 'المشتريات'), t('Ajuster', 'تعديل')].map(h => <th key={h} className="px-4 py-3 text-start font-semibold">{h}</th>)}
               </tr></thead>
               <tbody className="divide-y divide-zinc-100">
-                {db.clients.map(c => { const tr = tierOf(c.earned, r); return (
+                {(cq.trim() ? smartFind(db.clients, cq, x => `${x.name} ${x.phone} ${String(x.phone || '').replace(/\D/g, '')} ${x.email}`) : db.clients).map(c => { const tr = tierOf(c.earned, r); return (
                   <tr key={c.id} className="hover:bg-zinc-50">
                     <td className="px-4 py-3"><div className="font-medium">{c.name}</div><div className="text-xs text-zinc-500">{c.phone}</div>{(() => { const rw = rewardOf(c, r); return <div className={`text-[11px] ${rw.ready ? 'font-semibold text-emerald-700' : 'text-amber-700'}`}>{rw.ready ? `🎁 −${rw.pct}% ${t('prochain achat', 'الشراء القادم')}` : `${t('Reste', 'بقي')} ${money(rw.left)}`}</div>; })()}</td>
                     <td className="px-4 py-3"><Badge tone={tierTone[tr]}>{tr}</Badge></td>
