@@ -698,10 +698,10 @@ const Badge = ({ tone = 'zinc', children }) => {
 const Input = ({ className = '', ...p }) => <input {...p} className={`ui-input w-full rounded-full border border-transparent bg-zinc-100 px-4 py-2 text-sm outline-none transition focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 ${className}`} />;
 const Select = ({ children, className = '', ...p }) => <select {...p} className={`ui-input w-full rounded-full border border-transparent bg-zinc-100 px-4 py-2 text-sm outline-none focus:bg-white focus:ring-2 focus:ring-zinc-900/10 ${className}`}>{children}</select>;
 const Field = ({ label, children }) => <label className="block"><span className="mb-1 block text-xs font-medium text-zinc-500">{label}</span>{children}</label>;
-const Modal = ({ title, onClose, children, wide }) => {
+const Modal = ({ title, onClose, children, wide, persist }) => {
   useEffect(() => { const prev = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = prev; }; }, []);
   const node = (
-  <div className="fade-up fixed inset-0 z-50 grid place-items-center bg-zinc-900/40 p-4 backdrop-blur-sm" onClick={onClose}>
+  <div className="fade-up fixed inset-0 z-50 grid place-items-center bg-zinc-900/40 p-4 backdrop-blur-sm" onClick={persist ? undefined : onClose}>
     <div onClick={e => e.stopPropagation()} className={`ui-card max-h-[90vh] w-full overflow-auto rounded-3xl bg-white shadow-2xl ${wide ? 'max-w-2xl' : 'max-w-md'}`}>
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-zinc-100 bg-white px-5 py-4"><h3 className="font-semibold">{title}</h3><button onClick={onClose} aria-label="Fermer" className="rounded-lg bg-zinc-100 p-1.5 hover:bg-zinc-200"><Icon n="x" /></button></div>
       <div className="p-5">{children}</div>
@@ -3743,7 +3743,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
     } catch (e) { toast(errText(e, t), 'err'); } finally { setBusy(false); }
   };
   return (
-    <Modal wide title={edit ? t(`Commande ${edit.ref} : vérifier et confirmer`, `الطلبية ${edit.ref}: تحقق وأكّد`) : t('Nouveau colis Yalidine', 'طرد ياليدين جديد')} onClose={onClose}>
+    <Modal wide persist title={edit ? t(`Commande ${edit.ref} : vérifier et confirmer`, `الطلبية ${edit.ref}: تحقق وأكّد`) : t('Nouveau colis Yalidine', 'طرد ياليدين جديد')} onClose={onClose}>
       <div className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('Prénom', 'الاسم')}><Input value={f.firstname} onChange={e => set({ firstname: e.target.value })} /></Field>
@@ -3776,7 +3776,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
           {pickOpen && hits.length > 0 && <div onMouseDown={e => e.preventDefault()} className="mt-1 max-h-80 overflow-auto rounded-xl border border-zinc-200 bg-white">{hitGroups.map(g => <div key={g.p.id} className="border-b border-zinc-200 last:border-0">
             {g.list.length > 1 && <button type="button" onClick={() => addMany(g.list)} className="flex w-full items-center gap-2 bg-zinc-50 px-3 py-2 text-start text-xs font-semibold text-zinc-700 hover:bg-zinc-100"><PImg src={imgOf(g.p.id, g.list[0].v.id)} /><span className="min-w-0 flex-1 truncate">{g.p.name}</span><span className="rounded-full bg-zinc-900 px-2.5 py-1 text-[11px] text-white">+ {t('Tout ajouter', 'إضافة الكل')} ({g.list.length})</span></button>}
             {g.list.map(({ p, v }) => <button type="button" key={v.id} onClick={() => addItem(p, v)} className="flex w-full items-center justify-between gap-2 border-t border-zinc-100 px-3 py-2 text-start text-sm hover:bg-zinc-50"><PImg src={imgOf(p.id, v.id)} /><span className="min-w-0 flex-1">{p.name}{vLabel(v, 'fr') ? ' · ' + vLabel(v, 'fr') : ''}</span><span className="tabular text-xs text-zinc-500">{money(v.price)} · {t('stock', 'مخزون')} {v.stock}</span></button>)}</div>)}</div>}
-          {items.length > 0 && <div className="mt-2 space-y-1">{items.map(i => <div key={i.key} className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-1.5 text-sm"><PImg src={imgOf(i.pid, i.key)} /><span className="min-w-0 flex-1 truncate">{i.name}</span><input type="number" min="1" value={i.qty} onChange={e => applyItems(items.map(x => x.key === i.key ? { ...x, qty: Math.max(1, Math.floor(+e.target.value) || 1) } : x))} className="w-14 rounded-lg border border-zinc-200 px-2 py-1 text-center" /><span className="tabular w-24 text-end">{money(i.qty * i.price)}</span><button type="button" onClick={() => applyItems(items.filter(x => x.key !== i.key))} className="text-rose-600">✕</button></div>)}</div>}
+          {items.length > 0 && <div className="mt-2 max-h-72 space-y-1 overflow-auto">{items.map(i => <div key={i.key} className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-1.5 text-sm"><PImg src={imgOf(i.pid, i.key)} /><span className="min-w-0 flex-1 break-words leading-tight">{i.name}</span><input type="number" min="1" value={i.qty} onChange={e => applyItems(items.map(x => x.key === i.key ? { ...x, qty: Math.max(1, Math.floor(+e.target.value) || 1) } : x))} className="w-14 rounded-lg border border-zinc-200 px-2 py-1 text-center" /><span className="tabular w-24 text-end">{money(i.qty * i.price)}</span><button type="button" onClick={() => applyItems(items.filter(x => x.key !== i.key))} className="text-rose-600">✕</button></div>)}</div>}
         </Field>
         <Field label={t('Produits (150 caractères max)', 'المنتجات (150 حرفاً كحد أقصى)')}><Input value={f.product_list} maxLength={150} onChange={e => set({ product_list: e.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-3">
