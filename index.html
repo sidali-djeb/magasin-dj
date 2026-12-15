@@ -3678,6 +3678,7 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
   const [items, setItems] = useState(() => (edit && Array.isArray(edit.items) ? edit.items.map(i => ({ key: i.variant_id, pid: i.product_id, name: i.name, qty: i.qty, price: i.price })) : []));
   const [q, setQ] = useState('');
   const [addFee, setAddFee] = useState(true);
+  const [pickOpen, setPickOpen] = useState(false);
   const applyItems = arr => {
     setItems(arr);
     const tot = arr.reduce((a, i) => a + i.qty * i.price, 0);
@@ -3690,10 +3691,11 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
     const key = v.id; const fr = vLabel(v, 'fr');
     const ex = items.find(i => i.key === key);
     applyItems(ex ? items.map(i => i.key === key ? { ...i, qty: i.qty + 1 } : i) : [...items, { key, pid: p.id, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]);
+    setQ(''); setPickOpen(false);
   };
   const nq = nz(q);
   const hits = nq.length < 2 ? [] : db.products.flatMap(p => (p.variants.length ? p.variants : []).map(v => ({ p, v }))).filter(({ p, v }) => nz(prodText(p, '') + ' ' + vLabel(v, 'fr')).includes(nq)).slice(0, 80);
-  const addMany = pairs => { let arr = items; pairs.forEach(({ p, v }) => { const key = v.id; const fr = vLabel(v, 'fr'); const ex = arr.find(i => i.key === key); arr = ex ? arr : [...arr, { key, pid: p.id, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]; }); applyItems(arr); setQ(''); };
+  const addMany = pairs => { let arr = items; pairs.forEach(({ p, v }) => { const key = v.id; const fr = vLabel(v, 'fr'); const ex = arr.find(i => i.key === key); arr = ex ? arr : [...arr, { key, pid: p.id, name: p.name + (fr ? ` (${fr})` : ''), qty: 1, price: Math.round(v.price) }]; }); applyItems(arr); setQ(''); setPickOpen(false); };
   const hitGroups = []; hits.forEach(h => { let g = hitGroups.find(x => x.p.id === h.p.id); if (!g) { g = { p: h.p, list: [] }; hitGroups.push(g); } g.list.push(h); });
   const used = new Set(ships.filter(x => x.sale_id && x.status !== 'cancelled').map(x => x.sale_id));
   const sales = db.sales.filter(s => !used.has(s.id)).slice(0, 150);
@@ -3770,8 +3772,8 @@ function ShipForm({ geo, ships, edit, onClose, onDone }) {
         </div>}
         {!f.desk && <Field label={t('Adresse', 'العنوان')}><Input value={f.address} onChange={e => set({ address: e.target.value })} /></Field>}
         <Field label={t('Produits de la plateforme', 'منتجات المنصة')}>
-          <Input value={q} placeholder={t('Rechercher un produit (nom, SKU, couleur, taille)…', 'ابحث عن منتج…')} onChange={e => setQ(e.target.value)} />
-          {hits.length > 0 && <div className="mt-1 max-h-80 overflow-auto rounded-xl border border-zinc-200 bg-white">{hitGroups.map(g => <div key={g.p.id} className="border-b border-zinc-200 last:border-0">
+          <Input value={q} placeholder={t('Rechercher un produit (nom, SKU, couleur, taille)…', 'ابحث عن منتج…')} onChange={e => { setQ(e.target.value); setPickOpen(true); }} onFocus={() => setPickOpen(true)} onBlur={() => setPickOpen(false)} />
+          {pickOpen && hits.length > 0 && <div onMouseDown={e => e.preventDefault()} className="mt-1 max-h-80 overflow-auto rounded-xl border border-zinc-200 bg-white">{hitGroups.map(g => <div key={g.p.id} className="border-b border-zinc-200 last:border-0">
             {g.list.length > 1 && <button type="button" onClick={() => addMany(g.list)} className="flex w-full items-center gap-2 bg-zinc-50 px-3 py-2 text-start text-xs font-semibold text-zinc-700 hover:bg-zinc-100"><PImg src={imgOf(g.p.id, g.list[0].v.id)} /><span className="min-w-0 flex-1 truncate">{g.p.name}</span><span className="rounded-full bg-zinc-900 px-2.5 py-1 text-[11px] text-white">+ {t('Tout ajouter', 'إضافة الكل')} ({g.list.length})</span></button>}
             {g.list.map(({ p, v }) => <button type="button" key={v.id} onClick={() => addItem(p, v)} className="flex w-full items-center justify-between gap-2 border-t border-zinc-100 px-3 py-2 text-start text-sm hover:bg-zinc-50"><PImg src={imgOf(p.id, v.id)} /><span className="min-w-0 flex-1">{p.name}{vLabel(v, 'fr') ? ' · ' + vLabel(v, 'fr') : ''}</span><span className="tabular text-xs text-zinc-500">{money(v.price)} · {t('stock', 'مخزون')} {v.stock}</span></button>)}</div>)}</div>}
           {items.length > 0 && <div className="mt-2 space-y-1">{items.map(i => <div key={i.key} className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-1.5 text-sm"><PImg src={imgOf(i.pid, i.key)} /><span className="min-w-0 flex-1 truncate">{i.name}</span><input type="number" min="1" value={i.qty} onChange={e => applyItems(items.map(x => x.key === i.key ? { ...x, qty: Math.max(1, Math.floor(+e.target.value) || 1) } : x))} className="w-14 rounded-lg border border-zinc-200 px-2 py-1 text-center" /><span className="tabular w-24 text-end">{money(i.qty * i.price)}</span><button type="button" onClick={() => applyItems(items.filter(x => x.key !== i.key))} className="text-rose-600">✕</button></div>)}</div>}
