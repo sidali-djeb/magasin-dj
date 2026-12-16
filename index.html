@@ -1023,6 +1023,94 @@ function ProfitCard() {
   );
 }
 
+/* ───────────────────────── Journal & sauvegardes (super admin uniquement) ───────────────────────── */
+const AUDIT_TABLES = { products: ['Produits', 'المنتجات'], product_variants: ['Variantes', 'المتغيرات'], product_colors: ['Couleurs', 'الألوان'], clients: ['Clients', 'الزبائن'], suppliers: ['Fournisseurs', 'الموردون'], sales: ['Ventes', 'المبيعات'], sale_items: ['Lignes de vente', 'بنود البيع'], purchase_orders: ['Achats', 'المشتريات'], purchase_order_items: ['Lignes d’achat', 'بنود الشراء'], expenses: ['Charges', 'المصاريف'], expense_types: ['Types de charges', 'أنواع المصاريف'], vouchers: ['Bons', 'القسائم'], loyalty_rules: ['Règles fidélité', 'قواعد الولاء'], shop_settings: ['Réglages boutique', 'إعدادات المتجر'], shipments: ['Colis', 'الطرود'], profiles: ['Utilisateurs', 'المستخدمون'], cashiers: ['Caissiers', 'الصندوق'], carrier_settings: ['Réglages Yalidine', 'إعدادات ياليدين'], stock_movements: ['Mouvements de stock', 'حركات المخزون'] };
+function Journal() {
+  const { t, lang, toast } = useApp();
+  const [tab, setTab] = useState('journal');
+  const [rows, setRows] = useState([]); const [loading, setLoading] = useState(false); const [more, setMore] = useState(true);
+  const [fTable, setFTable] = useState(''); const [fUser, setFUser] = useState(''); const [fAct, setFAct] = useState(''); const [q, setQ] = useState('');
+  const [open, setOpen] = useState('');
+  const [bk, setBk] = useState([]); const [note, setNote] = useState(''); const [bBusy, setBBusy] = useState('');
+  const PAGE = 100;
+  const load = async (reset) => {
+    setLoading(true);
+    try {
+      let qy = sb.from('audit_log').select('*').order('at', { ascending: false }).order('id', { ascending: false }).limit(PAGE);
+      if (fTable) qy = qy.eq('table_name', fTable);
+      if (fAct) qy = qy.eq('action', fAct);
+      if (fUser) qy = qy.ilike('user_name', `%${fUser}%`);
+      if (q.trim()) qy = qy.ilike('label', `%${q.trim().replace(/[%,]/g, '')}%`);
+      if (!reset && rows.length) qy = qy.lt('at', rows[rows.length - 1].at);
+      const d = await must(qy);
+      setRows(reset ? d : [...rows, ...d]); setMore(d.length === PAGE);
+    } catch (e) { toast(errText(e, t), 'err'); }
+    setLoading(false);
+  };
+  const loadBk = async () => { try { setBk(await must(sb.rpc('super_list_backups'))); } catch (e) { toast(errText(e, t), 'err'); } };
+  useEffect(() => { load(true); }, [fTable, fAct]);
+  useEffect(() => { if (tab === 'sauv') loadBk(); }, [tab]);
+  const fmt = iso => new Date(iso).toLocaleString(lang === 'ar' ? 'ar-DZ' : 'fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
+  const short = v => { const x = v === null || v === undefined ? '∅' : typeof v === 'object' ? JSON.stringify(v) : String(v); return x.length > 60 ? x.slice(0, 60) + '…' : x; };
+  const actTone = { INSERT: 'green', UPDATE: 'blue', DELETE: 'red' }; const actLbl = { INSERT: t('Ajout', 'إضافة'), UPDATE: t('Modif.', 'تعديل'), DELETE: t('Suppr.', 'حذف') };
+  const backupNow = async () => { setBBusy('new'); try { await must(sb.rpc('super_make_backup', { p_note: note })); setNote(''); toast(t('Sauvegarde créée', 'تم إنشاء النسخة'), 'ok'); await loadBk(); } catch (e) { toast(errText(e, t), 'err'); } setBBusy(''); };
+  const download = async b => { setBBusy(String(b.id)); try { const d = await must(sb.rpc('super_get_backup', { p_id: b.id })); const blob = new Blob([JSON.stringify(d)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `sauvegarde-magasin-${new Date(b.created_at).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } catch (e) { toast(errText(e, t), 'err'); } setBBusy(''); };
+  const tabBtn = (k, label) => <button key={k} onClick={() => setTab(k)} className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === k ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 ring-1 ring-zinc-200'}`}>{label}</button>;
+  return (
+    <div>
+      <PageHeader title={t('Journal & sauvegardes', 'السجل والنسخ الاحتياطي')} sub={t('Visible uniquement par le super admin', 'يظهر للمشرف الأعلى فقط')} />
+      <div className="mb-4 flex gap-2">{tabBtn('journal', t('Journal des modifications', 'سجل التعديلات'))}{tabBtn('sauv', t('Sauvegardes', 'النسخ الاحتياطية'))}</div>
+      {tab === 'journal' && <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
+          <select className="rounded-xl bg-zinc-100 px-3 py-2 text-sm" value={fTable} onChange={e => setFTable(e.target.value)}><option value="">{t('Tout', 'الكل')}</option>{Object.entries(AUDIT_TABLES).map(([k, v]) => <option key={k} value={k}>{lang === 'ar' ? v[1] : v[0]}</option>)}</select>
+          <select className="rounded-xl bg-zinc-100 px-3 py-2 text-sm" value={fAct} onChange={e => setFAct(e.target.value)}><option value="">{t('Toutes actions', 'كل الإجراءات')}</option><option value="INSERT">{t('Ajouts', 'إضافات')}</option><option value="UPDATE">{t('Modifications', 'تعديلات')}</option><option value="DELETE">{t('Suppressions', 'حذف')}</option></select>
+          <Input value={fUser} onChange={e => setFUser(e.target.value)} placeholder={t('Utilisateur…', 'المستخدم…')} className="!w-40" />
+          <Input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load(true)} placeholder={t('Nom / réf…', 'الاسم / المرجع…')} className="!w-44" />
+          <Btn v="soft" onClick={() => load(true)}>{t('Filtrer', 'تصفية')}</Btn>
+        </div>
+        <div className="divide-y divide-zinc-100">
+          {rows.map(r => {
+            const ch = r.changes || {}; const keys = Object.keys(ch);
+            return <div key={r.id} className="px-4 py-2.5 text-sm">
+              <button type="button" onClick={() => setOpen(open === r.id ? '' : r.id)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-start">
+                <span className="tabular w-36 shrink-0 text-xs text-zinc-500">{fmt(r.at)}</span>
+                <span className="w-32 shrink-0 truncate font-medium">{r.user_name || '—'}{r.user_role ? <span className="ms-1 text-xs text-zinc-400">({r.user_role})</span> : null}</span>
+                <Badge tone={actTone[r.action]}>{actLbl[r.action]}</Badge>
+                <span className="shrink-0 text-zinc-600">{(AUDIT_TABLES[r.table_name] || [r.table_name, r.table_name])[lang === 'ar' ? 1 : 0]}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">{r.label}</span>
+                {r.action === 'UPDATE' && <span className="max-w-xs truncate text-xs text-zinc-500">{keys.slice(0, 2).map(k => `${k}: ${short(ch[k].old)} → ${short(ch[k].new)}`).join(' · ')}{keys.length > 2 ? ` +${keys.length - 2}` : ''}</span>}
+              </button>
+              {open === r.id && <div className="mt-2 overflow-x-auto rounded-xl bg-zinc-50 p-3 text-xs">
+                {r.action === 'UPDATE' ? <table className="w-full"><thead><tr className="text-start text-zinc-400"><th className="pe-3 text-start">{t('Champ', 'الحقل')}</th><th className="pe-3 text-start">{t('Avant', 'قبل')}</th><th className="text-start">{t('Après', 'بعد')}</th></tr></thead><tbody>{keys.map(k => <tr key={k} className="align-top"><td className="pe-3 font-medium">{k}</td><td className="pe-3 text-red-700">{short(ch[k].old)}</td><td className="text-emerald-700">{short(ch[k].new)}</td></tr>)}</tbody></table>
+                  : <pre className="whitespace-pre-wrap break-all">{JSON.stringify(ch, null, 1)}</pre>}
+              </div>}
+            </div>;
+          })}
+          {!rows.length && !loading && <div className="py-10 text-center text-sm text-zinc-400">{t('Aucune modification enregistrée', 'لا توجد تعديلات مسجلة')}</div>}
+        </div>
+        {more && rows.length > 0 && <div className="p-3 text-center"><Btn v="soft" disabled={loading} onClick={() => load(false)}>{loading ? '…' : t('Charger plus', 'عرض المزيد')}</Btn></div>}
+      </Card>}
+      {tab === 'sauv' && <Card className="p-5">
+        <div className="mb-4 flex flex-wrap items-end gap-2">
+          <div className="min-w-[220px] flex-1"><Field label={t('Note (facultatif)', 'ملاحظة (اختياري)')}><Input value={note} onChange={e => setNote(e.target.value)} placeholder={t('ex : avant import clients', 'مثال: قبل استيراد الزبائن')} /></Field></div>
+          <Btn disabled={bBusy === 'new'} onClick={backupNow}><Icon n="check" s={14} />{bBusy === 'new' ? '…' : t('Sauvegarder maintenant', 'نسخ احتياطي الآن')}</Btn>
+        </div>
+        <p className="mb-3 text-xs text-zinc-500">{t('Une sauvegarde automatique est faite chaque nuit (conservée 14 jours). Les sauvegardes manuelles sont conservées sans limite. « Télécharger » donne un fichier JSON complet (produits, stock, clients, ventes, achats, charges, colis…).', 'تتم نسخة تلقائية كل ليلة (تحفظ 14 يوماً). النسخ اليدوية تبقى بلا حد. « تنزيل » يعطي ملف JSON كاملاً.')}</p>
+        <div className="divide-y divide-zinc-100">
+          {bk.map(b => <div key={b.id} className="flex flex-wrap items-center gap-3 py-2.5 text-sm">
+            <span className="tabular w-40 shrink-0 text-xs text-zinc-500">{fmt(b.created_at)}</span>
+            <Badge tone={b.kind === 'manual' ? 'blue' : 'zinc'}>{b.kind === 'manual' ? t('Manuelle', 'يدوية') : t('Auto', 'تلقائية')}</Badge>
+            <span className="min-w-0 flex-1 truncate">{b.note || '—'}</span>
+            <span className="tabular text-xs text-zinc-500">{b.counts ? `${b.counts.products || 0} ${t('produits', 'منتج')} · ${b.counts.clients || 0} ${t('clients', 'زبون')} · ${b.counts.sales || 0} ${t('ventes', 'بيع')}` : ''} · {(b.size_bytes / 1048576).toFixed(1)} Mo</span>
+            <Btn v="soft" disabled={bBusy === String(b.id)} onClick={() => download(b)}>{bBusy === String(b.id) ? '…' : t('Télécharger', 'تنزيل')}</Btn>
+          </div>)}
+          {!bk.length && <div className="py-8 text-center text-sm text-zinc-400">{t('Aucune sauvegarde', 'لا توجد نسخ')}</div>}
+        </div>
+      </Card>}
+    </div>
+  );
+}
+
 /* ───────────────────────── Analyse des ventes (produits, couleurs, tailles) ───────────────────────── */
 function SalesAnalysis() {
   const { db, t, money, pn, lang } = useApp();
@@ -2868,7 +2956,7 @@ const can = (role, perms, k) => {
   const d = PERMS.find(x => x.k === k); return d ? d.def : false;
 };
 const NAV_NEEDS = { pos: ['pos', 'journal', 'charges'], stockv: ['stock', 'inventaire', 'achats', 'recep', 'fourn'], pts: ['pts'], dash: ['dash'], fid: ['fid'], bons: ['bons'], livraison: ['lv_confirm', 'lv_colis', 'lv_suivi', 'lv_cod', 'lv_tarifs'] };
-const navFor = (role, perms) => (NAV[role] || []).filter(n => role !== 'vendeur' || (NAV_NEEDS[n.k] || []).some(k => can(role, perms, k)));
+const navFor = (role, perms, isSuper) => [...(NAV[role] || []).filter(n => role !== 'vendeur' || (NAV_NEEDS[n.k] || []).some(k => can(role, perms, k))), ...(isSuper ? [{ k: 'journal', fr: 'Journal & sauvegardes', ar: 'السجل والنسخ الاحتياطي', ic: 'receipt' }] : [])];
 function PermsModal({ u, onClose, onSaved }) {
   const { act, t, lang } = useApp();
   const [perm, setPerm] = useState(() => Object.fromEntries(PERMS.map(x => [x.k, can('vendeur', u.permissions, x.k)])));
@@ -4164,7 +4252,7 @@ const VIEWS = {
   fid: Fidelite, bons: Bons,
   pos: () => <PosEntry />, vjour: VentesJour, stockv: StockEntry, pts: Points,
   portail: () => <Fournisseur mode="portail" />, reassort: () => <Fournisseur mode="reassort" />,
-  boutique: Storefront, mesp: MesPoints, users: Utilisateurs, vendeurs: Vendeurs, livraison: Livraison,
+  boutique: Storefront, mesp: MesPoints, users: Utilisateurs, vendeurs: Vendeurs, livraison: Livraison, journal: Journal,
 };
 
 function Shell({ session, lang, setLang }) {
@@ -4197,9 +4285,10 @@ function Shell({ session, lang, setLang }) {
       try {
         const p = await must(sb.from('profiles').select('role, full_name, supplier_id, client_id, permissions').eq('id', session.user.id).maybeSingle());
         if (!p) throw new Error('PROFILE_MISSING');
+        try { if (p.role === 'admin') { const r = await sb.rpc('is_super_admin'); p.isSuper = r.data === true; } } catch (_) { p.isSuper = false; }
         const d = await loadAll(p.role);
         if (off) return;
-        setProfile(p); setDb(d); setView((navFor(p.role, p.permissions)[0] || NAV[p.role][0]).k); setBoot({ loading: false, error: null });
+        setProfile(p); setDb(d); setView((navFor(p.role, p.permissions, p.isSuper)[0] || NAV[p.role][0]).k); setBoot({ loading: false, error: null });
       } catch (e) { if (!off) setBoot({ loading: false, error: e.message === 'PROFILE_MISSING' ? 'PROFILE_MISSING' : errText(e, (a) => a) }); }
     })();
     return () => { off = true; };
@@ -4298,7 +4387,7 @@ function Shell({ session, lang, setLang }) {
         <div className="flex flex-1">
           <aside className="m-3 me-0 hidden w-60 shrink-0 flex-col gap-1 self-start rounded-3xl bg-white/55 p-3 backdrop-blur md:flex">
             <div className="px-2 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{lang === 'ar' ? ROLE_LABEL[role][1] : ROLE_LABEL[role][0]}</div>
-            {navFor(role, profile && profile.permissions).map(n => (
+            {navFor(role, profile && profile.permissions, profile && profile.isSuper).map(n => (
               <button key={n.k} onClick={() => setView(n.k)} className={`ui-pill flex items-center gap-2.5 rounded-full px-4 py-2.5 text-sm font-semibold transition ${navKey === n.k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'text-zinc-600 hover:bg-white'}`}>
                 <Icon n={n.ic} s={16} />{lang === 'ar' ? n.ar : n.fr}
               </button>
@@ -4307,7 +4396,7 @@ function Shell({ session, lang, setLang }) {
           </aside>
           <main className="min-w-0 flex-1 p-4 md:p-6">
             <div className="-mx-1 mb-4 flex gap-2 overflow-x-auto px-1 md:hidden">
-              {navFor(role, profile && profile.permissions).map(n => <button key={n.k} onClick={() => setView(n.k)} className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${navKey === n.k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'bg-white text-zinc-600 ring-1 ring-zinc-200'}`}><Icon n={n.ic} s={13} />{lang === 'ar' ? n.ar : n.fr}</button>)}
+              {navFor(role, profile && profile.permissions, profile && profile.isSuper).map(n => <button key={n.k} onClick={() => setView(n.k)} className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${navKey === n.k ? 'bg-[var(--ink)] text-[var(--ink-fg)]' : 'bg-white text-zinc-600 ring-1 ring-zinc-200'}`}><Icon n={n.ic} s={13} />{lang === 'ar' ? n.ar : n.fr}</button>)}
             </div>
             <div key={role + view} className="fade-up"><View /></div>
           </main>
